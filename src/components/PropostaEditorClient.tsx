@@ -1153,14 +1153,27 @@ export function PropostaEditorClient({
         {/* Coluna Direita: Cartão Lateral de Prévia Comercial em Tempo Real */}
         <aside className="lg:col-span-4">
           <div className="sticky top-6 overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-xs">
+            {/* Faixa Institucional Discreta com Logo */}
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-white px-5 py-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/frdoc-logo.png"
+                alt="FRdoc"
+                className="h-4 w-auto object-contain opacity-90"
+              />
+              <span className="font-mono-num text-[11px] font-medium text-[#64748B]">
+                {initialProposta?.numero ?? "Sequencial auto"}
+              </span>
+            </div>
+
             {/* Cabeçalho Executivo Navy */}
-            <div className="border-b border-slate-800 bg-[#0F172A] px-5 py-4 text-white">
+            <div className="border-b border-slate-800 bg-[#0F172A] px-5 py-3.5 text-white">
               <div className="flex items-center justify-between">
                 <span className="rounded bg-[#059669] px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase">
                   Prévia FRdoc 2.0
                 </span>
-                <span className="font-mono-num text-[11px] text-slate-300">
-                  {initialProposta?.numero ?? "Sequencial auto"}
+                <span className="text-[10px] text-slate-300">
+                  Proposta Comercial
                 </span>
               </div>
               <p className="mt-2 truncate text-sm font-semibold">

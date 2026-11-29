@@ -1,9 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { PropostaFaixa, PropostaStatus } from "@prisma/client";
 import {
   PDFDocument,
   StandardFonts,
   rgb,
   type PDFFont,
+  type PDFImage,
   type PDFPage,
   type RGB,
 } from "pdf-lib";
@@ -145,6 +148,18 @@ export async function generatePropostaPdfBytes(
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontOblique = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
 
+  // Carrega a logo oficial FRdoc (PNG transparente) de forma segura
+  let logoImage: PDFImage | null = null;
+  try {
+    const logoPath = path.join(process.cwd(), "public", "frdoc-logo.png");
+    if (fs.existsSync(logoPath)) {
+      const logoBytes = fs.readFileSync(logoPath);
+      logoImage = await pdfDoc.embedPng(logoBytes);
+    }
+  } catch {
+    logoImage = null;
+  }
+
   const opcionaisSelecionados: ServicoOpcionalItem[] = normalizeServicosOpcionais(
     proposta.servicosOpcionais
   );
@@ -184,21 +199,40 @@ export async function generatePropostaPdfBytes(
       color: C_EMERALD,
     });
 
-    page.drawText("FRdoc 2.0", {
-      x: MARGIN_X,
-      y: A4_HEIGHT - 34,
-      size: 9.5,
-      font: fontBold,
-      color: C_EMERALD,
-    });
-    const brandW = fontBold.widthOfTextAtSize("FRdoc 2.0", 9.5);
-    page.drawText("  |  Proposta Comercial Executiva", {
-      x: MARGIN_X + brandW,
-      y: A4_HEIGHT - 34,
-      size: 8.5,
-      font: fontRegular,
-      color: C_SLATE_500,
-    });
+    if (logoImage) {
+      const hdrLogoH = 11;
+      const hdrLogoW = (logoImage.width / logoImage.height) * hdrLogoH;
+      page.drawImage(logoImage, {
+        x: MARGIN_X,
+        y: A4_HEIGHT - 36,
+        width: hdrLogoW,
+        height: hdrLogoH,
+        opacity: 0.9,
+      });
+      page.drawText("  |  Proposta Comercial Executiva", {
+        x: MARGIN_X + hdrLogoW + 2,
+        y: A4_HEIGHT - 33.5,
+        size: 8.3,
+        font: fontRegular,
+        color: C_SLATE_500,
+      });
+    } else {
+      page.drawText("FRdoc 2.0", {
+        x: MARGIN_X,
+        y: A4_HEIGHT - 34,
+        size: 9.5,
+        font: fontBold,
+        color: C_EMERALD,
+      });
+      const brandW = fontBold.widthOfTextAtSize("FRdoc 2.0", 9.5);
+      page.drawText("  |  Proposta Comercial Executiva", {
+        x: MARGIN_X + brandW,
+        y: A4_HEIGHT - 34,
+        size: 8.5,
+        font: fontRegular,
+        color: C_SLATE_500,
+      });
+    }
 
     const rightText = sanitizeWinAnsi(
       `${proposta.numero}  •  ${proposta.clinicaNome}`
@@ -316,77 +350,98 @@ export async function generatePropostaPdfBytes(
   // PÁGINA 1 — CAPA / CABEÇALHO EXECUTIVO + QUADRO DE IDENTIFICAÇÃO DO PROJETO
   // =========================================================================
 
-  // Hero Banner Azul-Marinho Escuro (#0F172A)
-  const heroHeight = 132;
+  // Faixa superior branca institucional com logo discreta FRdoc
+  const brandBarH = 40;
   page.drawRectangle({
     x: 0,
-    y: A4_HEIGHT - heroHeight,
+    y: A4_HEIGHT - brandBarH,
+    width: A4_WIDTH,
+    height: brandBarH,
+    color: C_WHITE,
+  });
+  page.drawRectangle({
+    x: 0,
+    y: A4_HEIGHT - 3.5,
+    width: A4_WIDTH,
+    height: 3.5,
+    color: C_EMERALD,
+  });
+
+  if (logoImage) {
+    const coverLogoH = 16.5;
+    const coverLogoW = (logoImage.width / logoImage.height) * coverLogoH;
+    page.drawImage(logoImage, {
+      x: MARGIN_X,
+      y: A4_HEIGHT - brandBarH + 10.5,
+      width: coverLogoW,
+      height: coverLogoH,
+      opacity: 0.94,
+    });
+  } else {
+    page.drawText("FRdoc", {
+      x: MARGIN_X,
+      y: A4_HEIGHT - 26,
+      size: 13,
+      font: fontBold,
+      color: C_NAVY,
+    });
+  }
+
+  // Número da proposta discreto no canto direito da faixa branca
+  const numBanner = sanitizeWinAnsi(proposta.numero);
+  const numBannerW = fontBold.widthOfTextAtSize(numBanner, 9.2);
+  page.drawRectangle({
+    x: A4_WIDTH - MARGIN_X - numBannerW - 18,
+    y: A4_HEIGHT - 31,
+    width: numBannerW + 18,
+    height: 19,
+    color: C_BG_SOFT,
+    borderColor: C_BORDER,
+    borderWidth: 0.8,
+  });
+  page.drawText(numBanner, {
+    x: A4_WIDTH - MARGIN_X - numBannerW - 9,
+    y: A4_HEIGHT - 24.5,
+    size: 9.2,
+    font: fontBold,
+    color: C_NAVY,
+  });
+
+  const badgeText = "PROPOSTA COMERCIAL OFICIAL";
+  const badgeLabelW = fontBold.widthOfTextAtSize(badgeText, 7.5);
+  page.drawText(badgeText, {
+    x: A4_WIDTH - MARGIN_X - numBannerW - 28 - badgeLabelW,
+    y: A4_HEIGHT - 24,
+    size: 7.5,
+    font: fontBold,
+    color: C_EMERALD,
+  });
+
+  // Hero Banner Azul-Marinho Escuro (#0F172A) logo abaixo da faixa institucional
+  const heroHeight = 96;
+  const heroTop = A4_HEIGHT - brandBarH;
+  page.drawRectangle({
+    x: 0,
+    y: heroTop - heroHeight,
     width: A4_WIDTH,
     height: heroHeight,
     color: C_NAVY,
   });
 
-  // Faixa superior esmeralda
-  page.drawRectangle({
-    x: 0,
-    y: A4_HEIGHT - 4.5,
-    width: A4_WIDTH,
-    height: 4.5,
-    color: C_EMERALD,
-  });
-
   // Acento lateral discreto em ciano na direita do banner
   page.drawRectangle({
-    x: A4_WIDTH - 6,
-    y: A4_HEIGHT - heroHeight,
-    width: 6,
-    height: heroHeight - 4.5,
+    x: A4_WIDTH - 5,
+    y: heroTop - heroHeight,
+    width: 5,
+    height: heroHeight,
     color: C_CYAN,
-  });
-
-  // Badge superior
-  const badgeText = "PROPOSTA COMERCIAL OFICIAL";
-  const badgeW = fontBold.widthOfTextAtSize(badgeText, 7.5) + 16;
-  page.drawRectangle({
-    x: MARGIN_X,
-    y: A4_HEIGHT - 36,
-    width: badgeW,
-    height: 16,
-    color: C_EMERALD,
-  });
-  page.drawText(badgeText, {
-    x: MARGIN_X + 8,
-    y: A4_HEIGHT - 31,
-    size: 7.5,
-    font: fontBold,
-    color: C_WHITE,
-  });
-
-  // Número da proposta no canto direito do banner
-  const numBanner = sanitizeWinAnsi(proposta.numero);
-  const numBannerW = fontBold.widthOfTextAtSize(numBanner, 10.5);
-  page.drawRectangle({
-    x: A4_WIDTH - MARGIN_X - numBannerW - 20,
-    y: A4_HEIGHT - 42,
-    width: numBannerW + 20,
-    height: 22,
-    color: C_NAVY_LIGHT,
-    borderColor: C_EMERALD,
-    borderWidth: 0.8,
-  });
-  page.drawText(numBanner, {
-    x: A4_WIDTH - MARGIN_X - numBannerW - 10,
-    y: A4_HEIGHT - 34.5,
-    size: 10.5,
-    font: fontBold,
-    color: C_WHITE,
   });
 
   // Título Principal
   page.drawText("PROPOSTA COMERCIAL — FRdoc 2.0", {
     x: MARGIN_X,
-    y: A4_HEIGHT - 68,
-    size: 20,
+    y: heroTop - 34,
+    size: 19.5,
     font: fontBold,
     color: C_WHITE,
   });
@@ -397,8 +452,8 @@ export async function generatePropostaPdfBytes(
     ),
     {
       x: MARGIN_X,
-      y: A4_HEIGHT - 88,
-      size: 9.5,
+      y: heroTop - 54,
+      size: 9.3,
       font: fontRegular,
       color: rgb(0.796, 0.835, 0.882),
     }
@@ -410,14 +465,14 @@ export async function generatePropostaPdfBytes(
     ),
     {
       x: MARGIN_X,
-      y: A4_HEIGHT - 110,
-      size: 8.8,
+      y: heroTop - 75,
+      size: 8.7,
       font: fontBold,
       color: rgb(0.431, 0.906, 0.718),
     }
   );
 
-  y = A4_HEIGHT - heroHeight - 18;
+  y = heroTop - heroHeight - 16;
 
   // QUADRO DE IDENTIFICAÇÃO DO PROJETO
   const responsavelLinha = proposta.responsavelCargo?.trim()
