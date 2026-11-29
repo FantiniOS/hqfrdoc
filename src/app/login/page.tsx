@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
@@ -50,15 +50,16 @@ function LoginForm() {
     <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4 py-12 text-[#0F172A]">
       <div className="w-full max-w-[380px]">
         <div className="mb-6 flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#059669]">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-lg font-semibold tracking-tight text-[#0F172A]">
-              FRdoc HQ
-            </span>
-            <span className="text-xs text-[#64748B]">· Administração</span>
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/frdoc-logo.png"
+            alt="FRdoc"
+            className="h-6 w-auto object-contain"
+          />
+          <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#059669]">
+            HQ
+          </span>
+          <span className="text-xs text-[#64748B]">· Administração</span>
         </div>
 
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-6">

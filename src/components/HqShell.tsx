@@ -11,7 +11,6 @@ import {
   LogOut,
   Receipt,
   Settings,
-  ShieldCheck,
 } from "lucide-react";
 
 const NAV_ITEMS = [
@@ -58,13 +57,18 @@ export function HqShell({
     <div className="flex min-h-screen bg-[#F8FAFC] text-[#0F172A]">
       {/* Navegação Lateral Enxuta (Desktop) */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-[#E2E8F0] bg-white md:flex">
-        <div className="flex h-14 items-center gap-2.5 border-b border-[#E2E8F0] px-5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-[#059669]">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
-          <span className="text-sm font-semibold tracking-tight text-[#0F172A]">
-            FRdoc HQ
-          </span>
+        <div className="flex h-14 items-center border-b border-[#E2E8F0] px-5">
+          <Link href="/" className="flex items-center gap-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/frdoc-logo.png"
+              alt="FRdoc"
+              className="h-5 w-auto object-contain"
+            />
+            <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#059669]">
+              HQ
+            </span>
+          </Link>
         </div>
 
         <nav aria-label="Menu principal" className="flex-1 space-y-0.5 px-3 py-4">
@@ -122,8 +126,15 @@ export function HqShell({
         <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-sm md:hidden">
           <div className="flex h-13 items-center justify-between px-4">
             <Link href="/" className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[#059669]" />
-              <span className="text-sm font-semibold text-[#0F172A]">FRdoc HQ</span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/frdoc-logo.png"
+                alt="FRdoc"
+                className="h-4 w-auto object-contain"
+              />
+              <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-[#059669]">
+                HQ
+              </span>
             </Link>
             <button
               type="button"
