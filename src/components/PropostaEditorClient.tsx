@@ -890,7 +890,7 @@ export function PropostaEditorClient({
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
-                  <span>Setup Final (R$)</span>
+                  <span>Setup — Pag. Único (R$)</span>
                   {calc.setupSobNegociacaoManual && (
                     <span className="text-[10px] font-semibold text-amber-700">
                       Negociado
@@ -910,7 +910,7 @@ export function PropostaEditorClient({
 
               <div>
                 <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
-                  <span>Mensalidade Final (R$)</span>
+                  <span>Mensalidade Recorrente (R$)</span>
                   {calc.mensalidadeSobNegociacaoManual && (
                     <span className="text-[10px] font-semibold text-amber-700">
                       Negociado
@@ -1203,9 +1203,11 @@ export function PropostaEditorClient({
 
               {/* Setup */}
               <div className="space-y-1">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-[#64748B]">Implantação (Setup)</span>
-                  <span className="font-mono-num text-base font-bold text-[#0F172A]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[#64748B]">
+                    Implantação / Setup (Pagamento Único)
+                  </span>
+                  <span className="shrink-0 font-mono-num text-base font-bold text-[#0F172A]">
                     {calc.resumoFormatado.setupFinal}
                   </span>
                 </div>
@@ -1225,12 +1227,15 @@ export function PropostaEditorClient({
 
               {/* Mensalidade & Valor Médio por Médico */}
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3.5">
-                <div className="flex items-baseline justify-between">
+                <div className="flex items-baseline justify-between gap-2">
                   <span className="font-medium text-emerald-900">
-                    Mensalidade (Fatura Única)
+                    Mensalidade (Tudo Incluso)
                   </span>
-                  <span className="font-mono-num text-lg font-bold text-[#059669]">
+                  <span className="shrink-0 font-mono-num text-lg font-bold text-[#059669]">
                     {calc.resumoFormatado.mensalidadeFinal}
+                    <span className="font-sans text-[11px] font-medium text-emerald-800">
+                      /mês
+                    </span>
                   </span>
                 </div>
                 <div className="mt-2 flex items-center justify-between border-t border-emerald-200/70 pt-2 text-[11px]">
@@ -1242,8 +1247,9 @@ export function PropostaEditorClient({
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-emerald-900/75">
-                  Vencimento todo dia {String(diaVencimento).padStart(2, "0")} ·
-                  Recepção & diretoria inclusas
+                  Recorrente · Vencimento todo dia{" "}
+                  {String(diaVencimento).padStart(2, "0")} · Recepção & diretoria
+                  inclusas
                 </p>
               </div>
 

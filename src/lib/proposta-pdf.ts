@@ -606,7 +606,7 @@ export async function generatePropostaPdfBytes(
       bg: C_BG_SOFT,
     },
     {
-      label: "IMPLANTAÇÃO (SETUP)",
+      label: "SETUP (PAGAMENTO ÚNICO)",
       value: formatBRL(proposta.setupFinal),
       sub: proposta.clinicaFundadora
         ? `Fundadora -50% (${proposta.formaPagamentoSetup})`
@@ -615,9 +615,9 @@ export async function generatePropostaPdfBytes(
       bg: C_EMERALD_BG,
     },
     {
-      label: "MENSALIDADE ÚNICA",
+      label: "MENSALIDADE (TUDO INCLUSO)",
       value: `${formatBRL(proposta.mensalidadeFinal)}/mês`,
-      sub: `Vencimento dia ${String(proposta.diaVencimento).padStart(2, "0")}`,
+      sub: `Recorrente · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")}`,
       accent: C_CYAN,
       bg: C_CYAN_BG,
     },
@@ -767,7 +767,7 @@ export async function generatePropostaPdfBytes(
   drawSectionHeading(
     "02",
     "O Que Está Incluso no Ecossistema FRdoc 2.0",
-    "Plataforma completa pronta para uso clínico diário, engajamento de pacientes e governança técnica em fatura única."
+    "Plataforma completa pronta para uso clínico diário, engajamento de pacientes e governança técnica em mensalidade unificada (tudo incluso)."
   );
 
   // Sub-bloco A: Painel Web da Clínica
@@ -999,7 +999,7 @@ export async function generatePropostaPdfBytes(
   // Sub-bloco C: Infraestrutura Dedicada Gerenciada
   drawSubBlockHeader(
     "C",
-    "Infraestrutura Dedicada Gerenciada (Fatura Única)",
+    "Infraestrutura Dedicada Gerenciada (Cobrança Mensal Unificada)",
     C_CYAN
   );
 
@@ -1009,19 +1009,19 @@ export async function generatePropostaPdfBytes(
       "Cada clínica opera em ambiente próprio com subdomínio exclusivo (suaclinica.frdoc.com.br), sem mistura de bancos de dados com terceiros.",
     ],
     [
-      "Gestão técnica completa em fatura única",
-      "Hospedagem dedicada, SSL, backups automáticos diários, monitoramento contínuo, atualizações evolutivas da plataforma e suporte especializado inclusos.",
+      "Gestão técnica completa (tudo incluso)",
+      "Hospedagem dedicada, SSL, backups diários, monitoramento, atualizações e suporte em mensalidade unificada (um único boleto mensal).",
     ],
   ];
 
-  ensureSpace(64);
+  ensureSpace(68);
   infraItems.forEach(([t, d], idx) => {
     const ix = MARGIN_X + idx * (appColW + 10);
     page.drawRectangle({
       x: ix,
-      y: y - 56,
+      y: y - 60,
       width: appColW,
-      height: 56,
+      height: 60,
       color: C_CYAN_BG,
       borderColor: C_BORDER,
       borderWidth: 0.7,
@@ -1034,7 +1034,7 @@ export async function generatePropostaPdfBytes(
       color: C_NAVY,
     });
     const lines = wrapLines(d, fontRegular, 7.9, appColW - 18);
-    lines.slice(0, 3).forEach((ln, lIdx) => {
+    lines.slice(0, 4).forEach((ln, lIdx) => {
       page.drawText(ln, {
         x: ix + 10,
         y: y - 26 - lIdx * 10,
@@ -1044,7 +1044,7 @@ export async function generatePropostaPdfBytes(
       });
     });
   });
-  y -= 68;
+  y -= 72;
 
   // =========================================================================
   // SEÇÃO 3 — IMPLANTAÇÃO TURNKEY (ESCOPO DO SETUP INICIAL)
@@ -1130,13 +1130,13 @@ export async function generatePropostaPdfBytes(
   }
 
   // =========================================================================
-  // SEÇÃO 4 — INVESTIMENTO — TABELA COMERCIAL (FATURA ÚNICA)
+  // SEÇÃO 4 — INVESTIMENTO — TABELA COMERCIAL (COBRANÇA MENSAL UNIFICADA)
   // =========================================================================
   addPage();
   drawSectionHeading(
     "04",
-    "Investimento — Tabela Comercial (Fatura Única)",
-    "Modelo transparente, previsível e sem surpresas: tudo consolidado em uma única fatura mensal."
+    "Investimento — Tabela Comercial (Cobrança Mensal Unificada)",
+    "Assinatura mensal recorrente com tudo incluso (painel, aplicativo, servidor dedicado, backups e suporte) em um único boleto mensal, sem cobranças avulsas."
   );
 
   // Banner Regra Transparente de Cobrança
@@ -1179,12 +1179,12 @@ export async function generatePropostaPdfBytes(
   });
   y -= 13;
 
-  const pCols = [108, 86, 102, 108, CONTENT_WIDTH - 404];
+  const pCols = [100, 86, 98, 124, CONTENT_WIDTH - 408];
   const pHeaders = [
     "Faixa / Porte",
-    "Médicos Ativos",
-    "Setup (Tabela)",
-    "Mensalidade Base",
+    "Médicos",
+    "Setup (Pag. Único)",
+    "Mensalidade Base (Recorrente)",
     "Médico Adicional",
   ];
 
@@ -1200,9 +1200,9 @@ export async function generatePropostaPdfBytes(
   let colX = MARGIN_X;
   pHeaders.forEach((h, i) => {
     page.drawText(sanitizeWinAnsi(h), {
-      x: colX + 7,
+      x: colX + 6,
       y: y - 14.5,
-      size: 8,
+      size: 7.4,
       font: fontBold,
       color: C_WHITE,
     });
@@ -1247,9 +1247,9 @@ export async function generatePropostaPdfBytes(
       const f = isSelected || cIdx === 0 ? fontBold : fontRegular;
       const col = isSelected && cIdx === 0 ? C_EMERALD_DARK : C_NAVY;
       page.drawText(sanitizeWinAnsi(val), {
-        x: cx + 7,
+        x: cx + 6,
         y: y - 17,
-        size: cIdx === 0 && isSelected ? 7.8 : 8,
+        size: cIdx === 0 && isSelected ? 7.4 : 7.8,
         font: f,
         color: col,
       });
@@ -1732,14 +1732,14 @@ export async function generatePropostaPdfBytes(
     ? `${formatBRL(proposta.setupFinal)} — Condição Clínica Fundadora (50% OFF sobre ${formatBRL(proposta.setupTabela)}) · Pagamento: ${proposta.formaPagamentoSetup} · Fidelidade 12 meses`
     : `${formatBRL(proposta.setupFinal)} · Forma de pagamento: ${proposta.formaPagamentoSetup}`;
 
-  const mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês (Fatura Única) · Vencimento todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico`;
+  const mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês · Vencimento todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico`;
 
   const aceiteRows: Array<[string, string]> = [
     ["Clínica Contratante", clinicaLinha],
     ["Plano / Faixa Escolhida", `Faixa ${faixaMeta.label} (${faixaMeta.range})`],
     ["Quantidade Inicial de Médicos", `${medicosTexto} (recepção e diretoria inclusas)`],
-    ["Valor da Implantação (Setup)", setupResumoAceite],
-    ["Mensalidade (Fatura Única)", mensalidadeResumoAceite],
+    ["Implantação / Setup (Pagamento Único)", setupResumoAceite],
+    ["Mensalidade (Tudo Incluso)", mensalidadeResumoAceite],
     ["Serviços Opcionais Inclusos", opcionaisResumo],
   ];
 
@@ -1748,7 +1748,7 @@ export async function generatePropostaPdfBytes(
   }
 
   // Estima altura total da Seção 7 para evitar cortes feios
-  const aceiteCol1 = 158;
+  const aceiteCol1 = 178;
   const aceiteCol2 = CONTENT_WIDTH - aceiteCol1;
   const computedAceiteHeights = aceiteRows.map(([, v]) => {
     const lines = wrapLines(v, fontRegular, 8.6, aceiteCol2 - 18);

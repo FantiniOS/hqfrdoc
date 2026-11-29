@@ -547,7 +547,7 @@ export function PropostasClient() {
                           </span>
                         </p>
                         <p className="font-mono-num text-[11px] text-[#64748B]">
-                          Setup {formatBRL(p.setupFinal)} · {formatBRL(mediaMedico)}/méd.
+                          Setup (único) {formatBRL(p.setupFinal)} · {formatBRL(mediaMedico)}/méd.
                         </p>
                       </td>
 

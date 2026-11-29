@@ -504,8 +504,8 @@ export function buildPropostaWhatsAppMessage(
       : `${params.quantidadeMedicos} médicos com agenda ativa`;
 
   const setupLine = params.clinicaFundadora
-    ? `• *Implantação (Setup Turnkey):* ~${formatBRL(params.setupTabela)}~ *${formatBRL(params.setupFinal)}* (Condição Clínica Fundadora — 50% OFF, ${params.formaPagamentoSetup}, fidelidade 12 meses)`
-    : `• *Implantação (Setup Turnkey):* *${formatBRL(params.setupFinal)}* (${params.formaPagamentoSetup})`;
+    ? `• *Implantação / Setup (pagamento único):* ~${formatBRL(params.setupTabela)}~ *${formatBRL(params.setupFinal)}* (Condição Clínica Fundadora — 50% OFF, ${params.formaPagamentoSetup}, fidelidade 12 meses)`
+    : `• *Implantação / Setup (pagamento único):* *${formatBRL(params.setupFinal)}* (${params.formaPagamentoSetup})`;
 
   const opcionais = params.servicosOpcionais ?? [];
   const opcionaisBlock =
@@ -525,10 +525,10 @@ export function buildPropostaWhatsAppMessage(
     `*Resumo das condições:*\n` +
     `• *Plano:* ${faixaMeta.label} — ${medicosLabel} (recepção e diretoria inclusas sem custo adicional)\n` +
     `${setupLine}\n` +
-    `• *Mensalidade (Fatura Única):* *${formatBRL(params.mensalidadeFinal)}/mês* (média de ${formatBRL(mediaMedico)}/médico · vencimento dia ${String(params.diaVencimento).padStart(2, "0")})` +
+    `• *Mensalidade (tudo incluso):* *${formatBRL(params.mensalidadeFinal)}/mês* · Vencimento todo dia ${String(params.diaVencimento).padStart(2, "0")} · Média ${formatBRL(mediaMedico)}/médico` +
     `${opcionaisBlock}\n` +
     `• *Validade:* ${params.validadeDias} dias corridos (até ${formatDateBR(validadeDate)})\n\n` +
-    `Já está tudo incluso em infraestrutura dedicada isolada (Painel Web completo + App oficial Android/iOS para pacientes + implantação turnkey em 5 a 10 dias úteis).\n\n` +
+    `A assinatura mensal reúne tudo em um único boleto mensal, sem cobranças avulsas: Painel Web completo + App oficial Android/iOS para pacientes + servidor dedicado isolado, backups e suporte (implantação turnkey em 5 a 10 dias úteis).\n\n` +
     `Fico à disposição para tirarmos qualquer dúvida ou alinharmos o início da implantação!`
   );
 }
