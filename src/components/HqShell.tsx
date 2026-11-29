@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   Building2,
+  FileText,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -16,6 +17,7 @@ import {
 const NAV_ITEMS = [
   { href: "/", label: "Visão Geral", icon: LayoutDashboard },
   { href: "/clinicas", label: "Clínicas", icon: Building2 },
+  { href: "/propostas", label: "Propostas", icon: FileText },
   { href: "/financeiro", label: "Financeiro", icon: Receipt },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
@@ -132,7 +134,7 @@ export function HqShell({
               Sair
             </button>
           </div>
-          <nav className="grid grid-cols-4 border-t border-[#E2E8F0] px-2 py-1.5">
+          <nav className="grid grid-cols-5 border-t border-[#E2E8F0] px-2 py-1.5">
             {NAV_ITEMS.map((item) => {
               const active = isItemActive(item.href);
               const Icon = item.icon;

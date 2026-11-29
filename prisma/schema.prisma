@@ -93,11 +93,66 @@ model Clinic {
 
   invoices           Invoice[]
   contracts          Contract[]
+  propostas          PropostaComercial[]
 
   @@index([status])
   @@index([planTier])
   @@index([name])
   @@index([contractStatus])
+}
+
+enum PropostaStatus {
+  RASCUNHO
+  ENVIADA
+  ACEITA
+  RECUSADA
+  EXPIRADA
+}
+
+enum PropostaFaixa {
+  PEQUENA
+  MEDIA
+  GRANDE
+  ENTERPRISE
+}
+
+model PropostaComercial {
+  id                    String         @id @default(cuid())
+  numero                String         @unique // Ex.: PROP-2026-0001
+  clienteId             String?
+  cliente               Clinic?        @relation(fields: [clienteId], references: [id], onDelete: SetNull)
+
+  // Snapshot do cliente no momento da emissão
+  clinicaNome           String
+  clinicaCnpj           String?
+  responsavelNome       String
+  responsavelCargo      String?
+  responsavelEmail      String?
+  responsavelWhatsapp   String?
+
+  // Parâmetros comerciais (valores monetários em centavos inteiros)
+  dataEmissao           DateTime       @default(now())
+  validadeDias          Int            @default(15)
+  status                PropostaStatus @default(RASCUNHO)
+  faixa                 PropostaFaixa  @default(PEQUENA)
+  quantidadeMedicos     Int            @default(1)
+  clinicaFundadora      Boolean        @default(false)
+  setupTabela           Int
+  setupFinal            Int
+  mensalidadeBase       Int
+  mensalidadeFinal      Int
+  formaPagamentoSetup   String         @default("PIX")
+  diaVencimento         Int            @default(10)
+  servicosOpcionais     Json           @default("[]")
+  observacoesComerciais String?        @db.Text
+
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([status])
+  @@index([clienteId])
+  @@index([dataEmissao])
+  @@index([createdAt])
 }
 
 model Contract {

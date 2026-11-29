@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   FileSignature,
+  FileText,
   Loader2,
   Pencil,
   Plus,
@@ -409,6 +410,15 @@ export function ClinicsClient() {
                       {/* Ações */}
                       <td className="px-4 py-3 text-right align-middle">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          <Link
+                            href={`/propostas/nova?clienteId=${clinic.id}`}
+                            title={`Gerar Proposta Comercial para ${clinic.name}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
+                          >
+                            <FileText className="h-3 w-3 text-[#059669]" />
+                            Gerar Proposta
+                          </Link>
+
                           {latestContract ? (
                             <>
                               <button

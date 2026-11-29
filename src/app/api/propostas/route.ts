@@ -1,0 +1,323 @@
+import { NextResponse } from "next/server";
+import { Prisma, type PropostaStatus } from "@prisma/client";
+import { z } from "zod";
+import { requireApiSession } from "@/lib/auth-server";
+import { getTodaySaoPaulo, parseDateInputToUTC } from "@/lib/format";
+import { prisma } from "@/lib/prisma";
+import {
+  calcularPropostaFRdoc,
+  normalizeServicosOpcionais,
+} from "@/lib/proposta-pricing";
+
+export const dynamic = "force-dynamic";
+
+const servicoOpcionalSchema = z.object({
+  id: z.string().trim().min(1),
+  titulo: z.string().trim().min(1).max(200),
+  descricao: z.string().trim().max(400).optional(),
+  referenciaPreco: z.string().trim().max(80).optional(),
+  valorCents: z.number().int().min(0).nullable(),
+  sobConsulta: z.boolean().default(false),
+});
+
+const createPropostaSchema = z.object({
+  clienteId: z.string().trim().min(1).optional().nullable(),
+  clinicaNome: z.string().trim().min(2, "Informe o nome da clínica."),
+  clinicaCnpj: z.string().trim().max(32).optional().nullable(),
+  responsavelNome: z.string().trim().min(2, "Informe o nome do responsável."),
+  responsavelCargo: z.string().trim().max(120).optional().nullable(),
+  responsavelEmail: z
+    .string()
+    .trim()
+    .email("Informe um e-mail válido.")
+    .or(z.literal(""))
+    .optional()
+    .nullable(),
+  responsavelWhatsapp: z.string().trim().max(40).optional().nullable(),
+  dataEmissao: z.string().optional().nullable(),
+  validadeDias: z.coerce.number().int().min(1).max(180).default(15),
+  status: z
+    .enum(["RASCUNHO", "ENVIADA", "ACEITA", "RECUSADA", "EXPIRADA"])
+    .default("RASCUNHO"),
+  quantidadeMedicos: z.coerce
+    .number()
+    .int()
+    .min(1, "Informe pelo menos 1 médico ativo.")
+    .max(500),
+  clinicaFundadora: z.boolean().default(false),
+  setupFinal: z.coerce.number().int().min(0).optional().nullable(),
+  mensalidadeFinal: z.coerce.number().int().min(0).optional().nullable(),
+  formaPagamentoSetup: z.string().trim().min(1).max(120).default("PIX"),
+  diaVencimento: z.coerce.number().int().min(1).max(28).default(10),
+  servicosOpcionais: z.array(servicoOpcionalSchema).default([]),
+  observacoesComerciais: z.string().trim().max(4000).optional().nullable(),
+});
+
+async function generateNextPropostaNumero(year: number): Promise<string> {
+  const prefix = `PROP-${year}-`;
+  const last = await prisma.propostaComercial.findFirst({
+    where: {
+      numero: {
+        startsWith: prefix,
+      },
+    },
+    orderBy: {
+      numero: "desc",
+    },
+    select: {
+      numero: true,
+    },
+  });
+
+  let nextSeq = 1;
+  if (last?.numero) {
+    const suffix = last.numero.slice(prefix.length);
+    const parsed = Number.parseInt(suffix, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      nextSeq = parsed + 1;
+    }
+  }
+
+  return `${prefix}${String(nextSeq).padStart(4, "0")}`;
+}
+
+export async function GET(request: Request) {
+  const { errorResponse } = await requireApiSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const search = searchParams.get("search")?.trim() ?? "";
+    const statusParam = searchParams.get("status")?.trim() ?? "";
+
+    const validStatuses: PropostaStatus[] = [
+      "RASCUNHO",
+      "ENVIADA",
+      "ACEITA",
+      "RECUSADA",
+      "EXPIRADA",
+    ];
+
+    const where: Prisma.PropostaComercialWhereInput = {};
+    if (
+      statusParam &&
+      validStatuses.includes(statusParam as PropostaStatus)
+    ) {
+      where.status = statusParam as PropostaStatus;
+    }
+
+    if (search) {
+      where.OR = [
+        { numero: { contains: search, mode: "insensitive" } },
+        { clinicaNome: { contains: search, mode: "insensitive" } },
+        { responsavelNome: { contains: search, mode: "insensitive" } },
+        { clinicaCnpj: { contains: search, mode: "insensitive" } },
+      ];
+    }
+
+    const [propostas, allSummary] = await Promise.all([
+      prisma.propostaComercial.findMany({
+        where,
+        include: {
+          cliente: {
+            select: {
+              id: true,
+              name: true,
+              status: true,
+              contracts: {
+                orderBy: { createdAt: "desc" },
+                take: 1,
+                select: { id: true, status: true },
+              },
+            },
+          },
+        },
+        orderBy: [{ createdAt: "desc" }],
+      }),
+      prisma.propostaComercial.findMany({
+        select: {
+          status: true,
+          mensalidadeFinal: true,
+          setupFinal: true,
+        },
+      }),
+    ]);
+
+    const totalizadores = {
+      total: allSummary.length,
+      rascunhos: 0,
+      emAberto: 0,
+      enviadas: 0,
+      aceitas: 0,
+      recusadas: 0,
+      expiradas: 0,
+      valorMensalNegociacaoCents: 0,
+      valorMensalAceitasCents: 0,
+    };
+
+    for (const item of allSummary) {
+      if (item.status === "RASCUNHO") {
+        totalizadores.rascunhos += 1;
+        totalizadores.emAberto += 1;
+        totalizadores.valorMensalNegociacaoCents += item.mensalidadeFinal;
+      } else if (item.status === "ENVIADA") {
+        totalizadores.enviadas += 1;
+        totalizadores.emAberto += 1;
+        totalizadores.valorMensalNegociacaoCents += item.mensalidadeFinal;
+      } else if (item.status === "ACEITA") {
+        totalizadores.aceitas += 1;
+        totalizadores.valorMensalAceitasCents += item.mensalidadeFinal;
+      } else if (item.status === "RECUSADA") {
+        totalizadores.recusadas += 1;
+      } else if (item.status === "EXPIRADA") {
+        totalizadores.expiradas += 1;
+      }
+    }
+
+    return NextResponse.json(
+      {
+        propostas: propostas.map((p) => ({
+          ...p,
+          servicosOpcionais: normalizeServicosOpcionais(p.servicosOpcionais),
+        })),
+        totalizadores,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("[api/propostas GET] Erro:", err);
+    return NextResponse.json(
+      { error: "Erro ao listar propostas comerciais." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  const { errorResponse } = await requireApiSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const body = await request.json().catch(() => null);
+    const parsed = createPropostaSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ??
+            "Dados da proposta comercial inválidos.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const today = getTodaySaoPaulo();
+    const dataEmissao = data.dataEmissao?.trim()
+      ? parseDateInputToUTC(data.dataEmissao)
+      : parseDateInputToUTC(today.ymd);
+
+    // Se clienteId foi informado, valida que o cliente existe
+    let linkedClienteId: string | null = null;
+    if (data.clienteId) {
+      const existingClinic = await prisma.clinic.findUnique({
+        where: { id: data.clienteId },
+        select: { id: true },
+      });
+      if (!existingClinic) {
+        return NextResponse.json(
+          { error: "Clínica selecionada não encontrada no HQ." },
+          { status: 404 }
+        );
+      }
+      linkedClienteId = existingClinic.id;
+    }
+
+    const opcionaisLimpos = normalizeServicosOpcionais(data.servicosOpcionais);
+    const calc = calcularPropostaFRdoc({
+      quantidadeMedicos: data.quantidadeMedicos,
+      clinicaFundadora: data.clinicaFundadora,
+      setupFinalOverrideCents:
+        typeof data.setupFinal === "number" ? data.setupFinal : null,
+      mensalidadeFinalOverrideCents:
+        typeof data.mensalidadeFinal === "number" ? data.mensalidadeFinal : null,
+      servicosOpcionais: opcionaisLimpos,
+    });
+
+    const year = dataEmissao.getUTCFullYear();
+
+    // Tenta até 5 vezes em caso de corrida no número sequencial único
+    let created = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const numero = await generateNextPropostaNumero(year);
+      try {
+        created = await prisma.propostaComercial.create({
+          data: {
+            numero,
+            clienteId: linkedClienteId,
+            clinicaNome: data.clinicaNome,
+            clinicaCnpj: data.clinicaCnpj?.trim() || null,
+            responsavelNome: data.responsavelNome,
+            responsavelCargo: data.responsavelCargo?.trim() || null,
+            responsavelEmail: data.responsavelEmail?.trim() || null,
+            responsavelWhatsapp: data.responsavelWhatsapp?.trim() || null,
+            dataEmissao,
+            validadeDias: data.validadeDias,
+            status: data.status,
+            faixa: calc.faixa,
+            quantidadeMedicos: calc.quantidadeMedicos,
+            clinicaFundadora: calc.clinicaFundadora,
+            setupTabela: calc.setupTabelaCents,
+            setupFinal: calc.setupFinalCents,
+            mensalidadeBase: calc.mensalidadeBaseCents,
+            mensalidadeFinal: calc.mensalidadeFinalCents,
+            formaPagamentoSetup: data.formaPagamentoSetup,
+            diaVencimento: data.diaVencimento,
+            servicosOpcionais: opcionaisLimpos as unknown as Prisma.InputJsonValue,
+            observacoesComerciais: data.observacoesComerciais?.trim() || null,
+          },
+          include: {
+            cliente: {
+              select: { id: true, name: true, status: true },
+            },
+          },
+        });
+        break;
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === "P2002" &&
+          attempt < 4
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    if (!created) {
+      return NextResponse.json(
+        { error: "Não foi possível gerar numeração sequencial da proposta." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        proposta: {
+          ...created,
+          servicosOpcionais: normalizeServicosOpcionais(created.servicosOpcionais),
+        },
+        pdfPath: `/api/propostas/${created.id}/pdf`,
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    console.error("[api/propostas POST] Erro:", err);
+    return NextResponse.json(
+      { error: "Erro ao criar proposta comercial." },
+      { status: 500 }
+    );
+  }
+}

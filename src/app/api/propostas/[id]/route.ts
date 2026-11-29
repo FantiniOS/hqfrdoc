@@ -1,0 +1,299 @@
+import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { requireApiSession } from "@/lib/auth-server";
+import { parseDateInputToUTC } from "@/lib/format";
+import { prisma } from "@/lib/prisma";
+import {
+  calcularPropostaFRdoc,
+  normalizeServicosOpcionais,
+} from "@/lib/proposta-pricing";
+
+export const dynamic = "force-dynamic";
+
+const servicoOpcionalSchema = z.object({
+  id: z.string().trim().min(1),
+  titulo: z.string().trim().min(1).max(200),
+  descricao: z.string().trim().max(400).optional(),
+  referenciaPreco: z.string().trim().max(80).optional(),
+  valorCents: z.number().int().min(0).nullable(),
+  sobConsulta: z.boolean().default(false),
+});
+
+const patchPropostaSchema = z.object({
+  clienteId: z.string().trim().min(1).optional().nullable(),
+  clinicaNome: z.string().trim().min(2).optional(),
+  clinicaCnpj: z.string().trim().max(32).optional().nullable(),
+  responsavelNome: z.string().trim().min(2).optional(),
+  responsavelCargo: z.string().trim().max(120).optional().nullable(),
+  responsavelEmail: z
+    .string()
+    .trim()
+    .email("Informe um e-mail válido.")
+    .or(z.literal(""))
+    .optional()
+    .nullable(),
+  responsavelWhatsapp: z.string().trim().max(40).optional().nullable(),
+  dataEmissao: z.string().optional(),
+  validadeDias: z.coerce.number().int().min(1).max(180).optional(),
+  status: z
+    .enum(["RASCUNHO", "ENVIADA", "ACEITA", "RECUSADA", "EXPIRADA"])
+    .optional(),
+  quantidadeMedicos: z.coerce.number().int().min(1).max(500).optional(),
+  clinicaFundadora: z.boolean().optional(),
+  setupFinal: z.coerce.number().int().min(0).optional().nullable(),
+  mensalidadeFinal: z.coerce.number().int().min(0).optional().nullable(),
+  formaPagamentoSetup: z.string().trim().min(1).max(120).optional(),
+  diaVencimento: z.coerce.number().int().min(1).max(28).optional(),
+  servicosOpcionais: z.array(servicoOpcionalSchema).optional(),
+  observacoesComerciais: z.string().trim().max(4000).optional().nullable(),
+});
+
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { errorResponse } = await requireApiSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { id } = await params;
+    const proposta = await prisma.propostaComercial.findUnique({
+      where: { id },
+      include: {
+        cliente: {
+          select: {
+            id: true,
+            name: true,
+            cnpj: true,
+            responsibleName: true,
+            whatsapp: true,
+            email: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    if (!proposta) {
+      return NextResponse.json(
+        { error: "Proposta comercial não encontrada." },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        proposta: {
+          ...proposta,
+          servicosOpcionais: normalizeServicosOpcionais(
+            proposta.servicosOpcionais
+          ),
+        },
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("[api/propostas/[id] GET] Erro:", err);
+    return NextResponse.json(
+      { error: "Erro ao consultar proposta comercial." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { errorResponse } = await requireApiSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { id } = await params;
+    const existing = await prisma.propostaComercial.findUnique({
+      where: { id },
+    });
+
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Proposta comercial não encontrada." },
+        { status: 404 }
+      );
+    }
+
+    const body = await request.json().catch(() => null);
+    const parsed = patchPropostaSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Dados de atualização inválidos.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+
+    // Atualização rápida apenas de status ou campos parciais
+    const nextMedicos = data.quantidadeMedicos ?? existing.quantidadeMedicos;
+    const nextFundadora =
+      data.clinicaFundadora !== undefined
+        ? data.clinicaFundadora
+        : existing.clinicaFundadora;
+    const nextOpcionais =
+      data.servicosOpcionais !== undefined
+        ? normalizeServicosOpcionais(data.servicosOpcionais)
+        : normalizeServicosOpcionais(existing.servicosOpcionais);
+
+    const pricingChanged =
+      data.quantidadeMedicos !== undefined ||
+      data.clinicaFundadora !== undefined ||
+      data.setupFinal !== undefined ||
+      data.mensalidadeFinal !== undefined;
+
+    const calc = calcularPropostaFRdoc({
+      quantidadeMedicos: nextMedicos,
+      clinicaFundadora: nextFundadora,
+      setupFinalOverrideCents:
+        data.setupFinal !== undefined
+          ? data.setupFinal
+          : pricingChanged
+            ? null
+            : existing.setupFinal,
+      mensalidadeFinalOverrideCents:
+        data.mensalidadeFinal !== undefined
+          ? data.mensalidadeFinal
+          : pricingChanged
+            ? null
+            : existing.mensalidadeFinal,
+      servicosOpcionais: nextOpcionais,
+    });
+
+    let nextClienteId = existing.clienteId;
+    if (data.clienteId !== undefined) {
+      if (data.clienteId === null || data.clienteId === "") {
+        nextClienteId = null;
+      } else {
+        const clinicExists = await prisma.clinic.findUnique({
+          where: { id: data.clienteId },
+          select: { id: true },
+        });
+        if (!clinicExists) {
+          return NextResponse.json(
+            { error: "Clínica selecionada não encontrada no HQ." },
+            { status: 404 }
+          );
+        }
+        nextClienteId = clinicExists.id;
+      }
+    }
+
+    const updated = await prisma.propostaComercial.update({
+      where: { id },
+      data: {
+        clienteId: nextClienteId,
+        clinicaNome: data.clinicaNome ?? existing.clinicaNome,
+        clinicaCnpj:
+          data.clinicaCnpj !== undefined
+            ? data.clinicaCnpj?.trim() || null
+            : existing.clinicaCnpj,
+        responsavelNome: data.responsavelNome ?? existing.responsavelNome,
+        responsavelCargo:
+          data.responsavelCargo !== undefined
+            ? data.responsavelCargo?.trim() || null
+            : existing.responsavelCargo,
+        responsavelEmail:
+          data.responsavelEmail !== undefined
+            ? data.responsavelEmail?.trim() || null
+            : existing.responsavelEmail,
+        responsavelWhatsapp:
+          data.responsavelWhatsapp !== undefined
+            ? data.responsavelWhatsapp?.trim() || null
+            : existing.responsavelWhatsapp,
+        dataEmissao: data.dataEmissao
+          ? parseDateInputToUTC(data.dataEmissao)
+          : existing.dataEmissao,
+        validadeDias: data.validadeDias ?? existing.validadeDias,
+        status: data.status ?? existing.status,
+        faixa: calc.faixa,
+        quantidadeMedicos: calc.quantidadeMedicos,
+        clinicaFundadora: calc.clinicaFundadora,
+        setupTabela: calc.setupTabelaCents,
+        setupFinal: calc.setupFinalCents,
+        mensalidadeBase: calc.mensalidadeBaseCents,
+        mensalidadeFinal: calc.mensalidadeFinalCents,
+        formaPagamentoSetup:
+          data.formaPagamentoSetup ?? existing.formaPagamentoSetup,
+        diaVencimento: data.diaVencimento ?? existing.diaVencimento,
+        servicosOpcionais: nextOpcionais as unknown as Prisma.InputJsonValue,
+        observacoesComerciais:
+          data.observacoesComerciais !== undefined
+            ? data.observacoesComerciais?.trim() || null
+            : existing.observacoesComerciais,
+      },
+      include: {
+        cliente: {
+          select: { id: true, name: true, status: true },
+        },
+      },
+    });
+
+    return NextResponse.json({
+      proposta: {
+        ...updated,
+        servicosOpcionais: normalizeServicosOpcionais(updated.servicosOpcionais),
+      },
+    });
+  } catch (err) {
+    console.error("[api/propostas/[id] PATCH] Erro:", err);
+    return NextResponse.json(
+      { error: "Erro ao atualizar proposta comercial." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { errorResponse } = await requireApiSession();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const { id } = await params;
+    const existing = await prisma.propostaComercial.findUnique({
+      where: { id },
+      select: { id: true, status: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Proposta comercial não encontrada." },
+        { status: 404 }
+      );
+    }
+
+    if (existing.status !== "RASCUNHO") {
+      return NextResponse.json(
+        {
+          error:
+            "Apenas propostas com status Rascunho podem ser excluídas. Altere o status para Recusada ou Expirada para manter o histórico.",
+        },
+        { status: 400 }
+      );
+    }
+
+    await prisma.propostaComercial.delete({ where: { id } });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("[api/propostas/[id] DELETE] Erro:", err);
+    return NextResponse.json(
+      { error: "Erro ao excluir proposta comercial." },
+      { status: 500 }
+    );
+  }
+}
