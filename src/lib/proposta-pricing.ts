@@ -141,15 +141,6 @@ export const SERVICOS_OPCIONAIS_CATALOGO: readonly ServicoOpcionalCatalogo[] = [
     valorPadraoCents: 60_000,
     sobConsultaPadrao: false,
   },
-  {
-    id: "app_proprio",
-    titulo: "Aplicativo publicado com ícone próprio exclusivo nas lojas",
-    descricao:
-      "Publicação white-label dedicada com identidade visual própria na Apple App Store e Google Play.",
-    referenciaPreco: "Sob consulta",
-    valorPadraoCents: null,
-    sobConsultaPadrao: true,
-  },
 ] as const;
 
 export const FORMAS_PAGAMENTO_SETUP = [
@@ -528,7 +519,7 @@ export function buildPropostaWhatsAppMessage(
     `• *Mensalidade (tudo incluso):* *${formatBRL(params.mensalidadeFinal)}/mês* · Vencimento todo dia ${String(params.diaVencimento).padStart(2, "0")} · Média ${formatBRL(mediaMedico)}/médico` +
     `${opcionaisBlock}\n` +
     `• *Validade:* ${params.validadeDias} dias corridos (até ${formatDateBR(validadeDate)})\n\n` +
-    `A assinatura mensal reúne tudo em um único boleto mensal, sem cobranças avulsas: Painel Web completo + App oficial Android/iOS para pacientes + servidor dedicado isolado, backups e suporte (implantação turnkey em 5 a 10 dias úteis).\n\n` +
+    `A assinatura mensal reúne tudo em um único boleto mensal, sem cobranças avulsas: ecossistema 100% Web com Painel Clínico completo + Aplicativo Web Instalável (PWA) para pacientes compatível com Android e iPhone (acesso direto pelo link da clínica com CPF e data de nascimento, instalável na tela inicial com o ícone da clínica, sem depender de lojas ou contas de desenvolvedor) + servidor dedicado isolado, backups e suporte (implantação turnkey em 5 a 10 dias úteis).\n\n` +
     `Fico à disposição para tirarmos qualquer dúvida ou alinharmos o início da implantação!`
   );
 }

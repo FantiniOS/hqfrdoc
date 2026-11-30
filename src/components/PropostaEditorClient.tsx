@@ -1035,7 +1035,7 @@ export function PropostaEditorClient({
                 3. Serviços Opcionais Sob Demanda
               </h2>
               <p className="text-xs text-[#64748B]">
-                Marque os serviços adicionais a incluir na proposta e ajuste os valores negociados.
+                Marque os serviços adicionais a incluir na proposta e ajuste os valores negociados. O Aplicativo Web Instalável (PWA) com o ícone e a identidade da clínica já está incluso em todos os planos.
               </p>
             </div>
 
@@ -1249,7 +1249,7 @@ export function PropostaEditorClient({
                 <p className="mt-1 text-[11px] text-emerald-900/75">
                   Recorrente · Vencimento todo dia{" "}
                   {String(diaVencimento).padStart(2, "0")} · Recepção & diretoria
-                  inclusas
+                  inclusas · 100% Web + PWA instalável
                 </p>
               </div>
 

@@ -448,7 +448,7 @@ export async function generatePropostaPdfBytes(
 
   page.drawText(
     sanitizeWinAnsi(
-      "Ecossistema Clínico em Infraestrutura Dedicada: Painel Web Exclusivo + Aplicativo Oficial para Pacientes"
+      "Ecossistema Clínico 100% Web: Painel Exclusivo + Aplicativo Web Instalável (PWA) para Pacientes"
     ),
     {
       x: MARGIN_X,
@@ -684,7 +684,7 @@ export async function generatePropostaPdfBytes(
   );
 
   drawParagraph(
-    "A maioria das clínicas opera com sistemas genéricos em servidores compartilhados, onde o prontuário funciona apenas como arquivo estático e o paciente desaparece entre uma consulta e outra. O FRdoc 2.0 foi desenhado para inverter essa lógica: entregamos um ambiente web clínico dedicado exclusivamente à sua clínica, conectado em tempo real ao aplicativo oficial do paciente (Android e iOS) — transformando acompanhamento contínuo em fidelização, previsibilidade de agenda e renovação de pacotes."
+    "A maioria das clínicas opera com sistemas genéricos em servidores compartilhados, onde o prontuário funciona apenas como arquivo estático e o paciente desaparece entre uma consulta e outra. O FRdoc 2.0 foi desenhado para inverter essa lógica: entregamos um ecossistema 100% Web em infraestrutura dedicada exclusivamente à sua clínica, conectado em tempo real ao Aplicativo Web Instalável (PWA) do paciente compatível com Android e iPhone — com acesso direto pelo link da clínica usando CPF e data de nascimento, transformando acompanhamento contínuo em fidelização, previsibilidade de agenda e renovação de pacotes."
   );
 
   // Os 4 Pilares em Grade 2x2
@@ -696,7 +696,7 @@ export async function generatePropostaPdfBytes(
     },
     {
       title: "2. Experiência Premium para o Paciente",
-      desc: "Aplicativo oficial FRdoc no bolso do paciente (Android e iOS) com prescrições, dietas, exames, mapa glicêmico e acesso simplificado via QR Code no balcão.",
+      desc: "Aplicativo Web Instalável (PWA) compatível com Android e iPhone: acesso direto com CPF e data de nascimento e ícone da clínica fixado na tela inicial.",
       accent: C_EMERALD,
     },
     {
@@ -706,19 +706,26 @@ export async function generatePropostaPdfBytes(
     },
     {
       title: "4. Implantação Turnkey (Chave na Mão)",
-      desc: "Nossa equipe cuida do provisionamento, identidade visual, importação guiada padrão iClinic, treinamento prático por perfil e kit físico/digital de ativação.",
+      desc: "Nossa equipe cuida do provisionamento, identidade visual, importação guiada padrão iClinic, treinamento prático por perfil e material de ativação para pacientes.",
       accent: C_INDIGO,
     },
   ];
 
   const pilarGap = 10;
   const pilarW = (CONTENT_WIDTH - pilarGap) / 2;
-  const pilarH = 68;
 
   for (let row = 0; row < 2; row++) {
+    const rowPilares = [pilares[row * 2], pilares[row * 2 + 1]];
+    const wrappedPilares = rowPilares.map((p) =>
+      wrapLines(p.desc, fontRegular, 8, pilarW - 18)
+    );
+    const maxPilarLines = Math.max(...wrappedPilares.map((l) => l.length));
+    const pilarH = Math.max(66, 30 + maxPilarLines * 10.5 + 8);
+
     ensureSpace(pilarH + 10);
     for (let col = 0; col < 2; col++) {
-      const p = pilares[row * 2 + col];
+      const p = rowPilares[col];
+      const dLines = wrappedPilares[col];
       const px = MARGIN_X + col * (pilarW + pilarGap);
 
       page.drawRectangle({
@@ -746,8 +753,7 @@ export async function generatePropostaPdfBytes(
         color: C_NAVY,
       });
 
-      const dLines = wrapLines(p.desc, fontRegular, 8, pilarW - 18);
-      dLines.slice(0, 4).forEach((dl, lIdx) => {
+      dLines.forEach((dl, lIdx) => {
         page.drawText(dl, {
           x: px + 11,
           y: y - 30 - lIdx * 10.5,
@@ -931,38 +937,45 @@ export async function generatePropostaPdfBytes(
 
   y -= 6;
 
-  // Sub-bloco B: Aplicativo Oficial FRdoc para Pacientes
+  // Sub-bloco B: Aplicativo Web Instalável (PWA) para Pacientes
   drawSubBlockHeader(
     "B",
-    "Aplicativo Oficial FRdoc para Pacientes (Android e iOS)",
+    "Aplicativo Web Instalável (PWA) para Pacientes (Android e iPhone)",
     C_EMERALD
   );
 
   const appItems: Array<[string, string]> = [
     [
-      "Entrada simplificada via QR Code / WhatsApp",
-      "Ativação em segundos na recepção ou pós-consulta, eliminando barreiras de cadastro e esquecimento de senhas.",
+      "Acesso direto: CPF e data de nascimento",
+      "Entrada direta pelo link exclusivo da clínica usando apenas CPF e data de nascimento — sem senhas complexas, facilitando a adesão desde o primeiro acesso.",
     ],
     [
-      "Rotina clínica no bolso",
-      "Acesso imediato a prescrições, dietas, registros de glicemia, metas, laudos comparativos e lembretes de acompanhamento.",
+      "Instalável na tela inicial com sua marca",
+      "Instalação imediata na tela inicial do celular no primeiro acesso (Android e iPhone), com o ícone e a identidade da clínica, abrindo em tela cheia, leve e sempre atualizado.",
     ],
     [
-      "Canal direto com a recepção",
-      "Integração prática com o atendimento da clínica para retornos, dúvidas administrativas e continuidade do tratamento.",
+      "Rotina clínica e canal direto no bolso",
+      "Acesso imediato a prescrições, dietas, registros de glicemia, metas, laudos comparativos e contato ágil com a recepção para retornos e continuidade do tratamento.",
     ],
     [
-      "Zero burocracia com lojas de aplicativos",
-      "Publicação, manutenção, certificados Apple/Google e atualizações do app oficial totalmente gerenciados pelo FRdoc.",
+      "100% Web, sem depender de lojas",
+      "Compatível com Android e iPhone sem depender de lojas ou contas de desenvolvedor: atualizações automáticas para todos os pacientes e zero burocracia técnica.",
     ],
   ];
 
   const appColW = (CONTENT_WIDTH - 10) / 2;
-  const appCardH = 54;
   for (let r = 0; r < 2; r++) {
+    const rowItems = [appItems[r * 2], appItems[r * 2 + 1]];
+    const wrappedDescs = rowItems.map(([, d]) =>
+      wrapLines(d, fontRegular, 7.9, appColW - 18)
+    );
+    const maxDescLines = Math.max(...wrappedDescs.map((l) => l.length));
+    const appCardH = Math.max(54, 28 + maxDescLines * 10 + 6);
+
     ensureSpace(appCardH + 8);
     for (let c = 0; c < 2; c++) {
-      const [t, d] = appItems[r * 2 + c];
+      const [t] = rowItems[c];
+      const lines = wrappedDescs[c];
       const ax = MARGIN_X + c * (appColW + 10);
       page.drawRectangle({
         x: ax,
@@ -980,8 +993,7 @@ export async function generatePropostaPdfBytes(
         font: fontBold,
         color: C_EMERALD_DARK,
       });
-      const lines = wrapLines(d, fontRegular, 7.9, appColW - 18);
-      lines.slice(0, 3).forEach((ln, idx) => {
+      lines.forEach((ln, idx) => {
         page.drawText(ln, {
           x: ax + 10,
           y: y - 26 - idx * 10,
@@ -1065,7 +1077,7 @@ export async function generatePropostaPdfBytes(
     {
       step: "02",
       title: "Personalização da Clínica",
-      desc: "Aplicação da marca, cabeçalhos institucionais de receitas/laudos/PDFs, cadastro de perfis (RBAC), especialidades, agendas e pacotes de acompanhamento.",
+      desc: "Aplicação da marca (painel web, ícone e identidade do aplicativo PWA e cabeçalhos de receitas/laudos/PDFs), cadastro de perfis (RBAC), especialidades, agendas e pacotes de acompanhamento.",
     },
     {
       step: "03",
@@ -1074,8 +1086,8 @@ export async function generatePropostaPdfBytes(
     },
     {
       step: "04",
-      title: "Kit de Ativação de Balcão",
-      desc: "Arte pronta de QR Code de balcão/recepção e roteiro objetivo para WhatsApp, garantindo adoção imediata do aplicativo pelos pacientes já na primeira semana.",
+      title: "Material de Ativação para Pacientes",
+      desc: "Roteiro pronto de WhatsApp e guia rápido para orientar o paciente a acessar pelo link da clínica com CPF + data de nascimento e fixar o ícone do aplicativo na tela inicial do celular (Android e iPhone).",
     },
   ];
 
@@ -1136,7 +1148,7 @@ export async function generatePropostaPdfBytes(
   drawSectionHeading(
     "04",
     "Investimento — Tabela Comercial (Cobrança Mensal Unificada)",
-    "Assinatura mensal recorrente com tudo incluso (painel, aplicativo, servidor dedicado, backups e suporte) em um único boleto mensal, sem cobranças avulsas."
+    "Assinatura mensal recorrente com tudo incluso (painel web, aplicativo web instalável PWA, servidor dedicado, backups e suporte) em um único boleto mensal, sem cobranças avulsas."
   );
 
   // Banner Regra Transparente de Cobrança
@@ -1591,7 +1603,7 @@ export async function generatePropostaPdfBytes(
 
   const roiPoints = [
     "• Retenção imediata: basta evitar a evasão de apenas 1 a 2 pacientes em acompanhamento mensal ou renovar 1 único pacote de consultas para cobrir integralmente a mensalidade do ecossistema.",
-    "• Valor percebido elevado: pacientes que acompanham evolução laboratorial, dieta e glicemia no app oficial têm aderência superior e maior taxa de indicação espontânea.",
+    "• Valor percebido elevado: pacientes que acompanham evolução laboratorial, dieta e glicemia no aplicativo web instalável (PWA) com a identidade da clínica têm aderência superior e maior taxa de indicação espontânea.",
     "• Eficiência médica e de recepção: digitação de exames sem mouse, cálculos automáticos (HOMA-IR, Não-HDL, TG/HDL) e semáforo de pacotes economizam horas semanais de trabalho operacional.",
   ];
 

@@ -306,7 +306,7 @@ export function PropostasClient() {
             Propostas Comerciais — FRdoc 2.0
           </h1>
           <p className="text-xs text-[#64748B]">
-            Cálculo oficial por faixa de médicos, PDF executivo pronto para WhatsApp e conversão direta em contrato.
+            Ecossistema 100% Web + PWA instalável · Cálculo oficial por faixa de médicos, PDF executivo pronto para WhatsApp e conversão direta em contrato.
           </p>
         </div>
 
