@@ -19,7 +19,11 @@ function isAllowedPublicTokenRoute(pathname: string): boolean {
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  if (pathname === "/robots.txt") {
+  if (
+    pathname === "/robots.txt" ||
+    pathname === "/icon" ||
+    pathname === "/apple-icon"
+  ) {
     return NextResponse.next();
   }
 

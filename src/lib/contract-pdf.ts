@@ -1,4 +1,13 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFImage,
+  type PDFPage,
+} from "pdf-lib";
 import { formatBRL, formatDateBR } from "@/lib/format";
 import { formatSetupInstallmentsLabel } from "@/lib/contract";
 
@@ -131,26 +140,56 @@ export async function generateContractPdfBytes(
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontMono = await pdfDoc.embedFont(StandardFonts.Courier);
 
+  let logoImage: PDFImage | null = null;
+  try {
+    const logoPath = path.join(process.cwd(), "public", "frdoc-logo.png");
+    if (fs.existsSync(logoPath)) {
+      const logoBytes = fs.readFileSync(logoPath);
+      logoImage = await pdfDoc.embedPng(logoBytes);
+    }
+  } catch {
+    logoImage = null;
+  }
+
   const refCode = `FRDOC-${contract.id.slice(-6).toUpperCase()}`;
 
   const addNewPage = (): { page: PDFPage; y: number } => {
     const page = pdfDoc.addPage([A4_WIDTH, A4_HEIGHT]);
 
-    // Cabeçalho discreto FRdoc 2.0
-    page.drawText("FRdoc 2.0", {
-      x: MARGIN_X,
-      y: A4_HEIGHT - 36,
-      size: 10,
-      font: fontBold,
-      color: COLOR_EMERALD,
-    });
-    page.drawText("  |  Instrumento Contratual SaaS & Infraestrutura Dedicada", {
-      x: MARGIN_X + fontBold.widthOfTextAtSize("FRdoc 2.0", 10),
-      y: A4_HEIGHT - 36,
-      size: 8.5,
-      font: fontRegular,
-      color: COLOR_SLATE_500,
-    });
+    // Cabeçalho discreto FRdoc
+    if (logoImage) {
+      const hdrLogoH = 14;
+      const hdrLogoW = (logoImage.width / logoImage.height) * hdrLogoH;
+      page.drawImage(logoImage, {
+        x: MARGIN_X,
+        y: A4_HEIGHT - 38.5,
+        width: hdrLogoW,
+        height: hdrLogoH,
+        opacity: 0.94,
+      });
+      page.drawText("  |  Instrumento Contratual SaaS & Infraestrutura Dedicada", {
+        x: MARGIN_X + hdrLogoW + 2,
+        y: A4_HEIGHT - 34.5,
+        size: 8.5,
+        font: fontRegular,
+        color: COLOR_SLATE_500,
+      });
+    } else {
+      page.drawText("FRdoc 2.0", {
+        x: MARGIN_X,
+        y: A4_HEIGHT - 36,
+        size: 10,
+        font: fontBold,
+        color: COLOR_EMERALD,
+      });
+      page.drawText("  |  Instrumento Contratual SaaS & Infraestrutura Dedicada", {
+        x: MARGIN_X + fontBold.widthOfTextAtSize("FRdoc 2.0", 10),
+        y: A4_HEIGHT - 36,
+        size: 8.5,
+        font: fontRegular,
+        color: COLOR_SLATE_500,
+      });
+    }
 
     const rightHeader = sanitizeWinAnsi(`REF: ${refCode}`);
     page.drawText(rightHeader, {

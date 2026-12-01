@@ -7,7 +7,6 @@ import {
   Copy,
   Loader2,
   QrCode,
-  ShieldCheck,
 } from "lucide-react";
 import { formatBRL, formatDateBR } from "@/lib/format";
 
@@ -109,12 +108,12 @@ export function PublicInvoiceClient({ token }: { token: string }) {
         {/* Marca */}
         <div className="flex items-center justify-between px-1">
           <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669]">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
-            <span className="text-sm font-semibold tracking-tight text-[#0F172A]">
-              {beneficiary.companyName}
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/frdoc-logo.png"
+              alt={beneficiary.companyName}
+              className="h-6 w-auto object-contain"
+            />
           </div>
           <span className="font-mono-num text-xs text-[#64748B]">
             #{invoice.id.slice(-6).toUpperCase()}

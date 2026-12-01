@@ -8,7 +8,6 @@ import {
   FileCheck2,
   Loader2,
   Lock,
-  ShieldCheck,
 } from "lucide-react";
 import { formatSetupInstallmentsLabel } from "@/lib/contract";
 import { formatBRL, formatDateBR } from "@/lib/format";
@@ -227,23 +226,21 @@ export function PublicContractSignClient({ token }: { token: string }) {
       <div className="mx-auto max-w-3xl space-y-6">
         {/* Cabeçalho FRdoc */}
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669]">
-              <ShieldCheck className="h-4 w-4" />
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/frdoc-logo.png"
+                alt="FRdoc"
+                className="h-6 w-auto object-contain"
+              />
+              <span className="text-xs text-[#64748B]">
+                · Assinatura Eletrônica
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm font-semibold tracking-tight text-[#0F172A]">
-                  FRdoc 2.0
-                </span>
-                <span className="text-xs text-[#64748B]">
-                  · Assinatura Eletrônica
-                </span>
-              </div>
-              <p className="font-mono-num text-[11px] text-[#64748B]">
-                REF: FRDOC-{contract.id.slice(-6).toUpperCase()}
-              </p>
-            </div>
+            <p className="font-mono-num text-[11px] text-[#64748B]">
+              REF: FRDOC-{contract.id.slice(-6).toUpperCase()}
+            </p>
           </div>
 
           <div className="flex items-center gap-2">

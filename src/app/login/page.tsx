@@ -54,7 +54,7 @@ function LoginForm() {
           <img
             src="/frdoc-logo.png"
             alt="FRdoc"
-            className="h-6 w-auto object-contain"
+            className="h-8 w-auto object-contain"
           />
           <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#059669]">
             HQ

@@ -1159,7 +1159,7 @@ export function PropostaEditorClient({
               <img
                 src="/frdoc-logo.png"
                 alt="FRdoc"
-                className="h-4 w-auto object-contain opacity-90"
+                className="h-5 w-auto object-contain opacity-95"
               />
               <span className="font-mono-num text-[11px] font-medium text-[#64748B]">
                 {initialProposta?.numero ?? "Sequencial auto"}

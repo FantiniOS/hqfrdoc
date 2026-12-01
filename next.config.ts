@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingIncludes: {
     "/api/propostas/[id]/pdf": ["./public/frdoc-logo.png"],
+    "/api/contracts/[id]/pdf": ["./public/frdoc-logo.png"],
   },
   async headers() {
     return [

@@ -200,14 +200,14 @@ export async function generatePropostaPdfBytes(
     });
 
     if (logoImage) {
-      const hdrLogoH = 11;
+      const hdrLogoH = 14;
       const hdrLogoW = (logoImage.width / logoImage.height) * hdrLogoH;
       page.drawImage(logoImage, {
         x: MARGIN_X,
-        y: A4_HEIGHT - 36,
+        y: A4_HEIGHT - 37.5,
         width: hdrLogoW,
         height: hdrLogoH,
-        opacity: 0.9,
+        opacity: 0.94,
       });
       page.drawText("  |  Proposta Comercial Executiva", {
         x: MARGIN_X + hdrLogoW + 2,
@@ -368,14 +368,14 @@ export async function generatePropostaPdfBytes(
   });
 
   if (logoImage) {
-    const coverLogoH = 16.5;
+    const coverLogoH = 21;
     const coverLogoW = (logoImage.width / logoImage.height) * coverLogoH;
     page.drawImage(logoImage, {
       x: MARGIN_X,
-      y: A4_HEIGHT - brandBarH + 10.5,
+      y: A4_HEIGHT - brandBarH + 7.75,
       width: coverLogoW,
       height: coverLogoH,
-      opacity: 0.94,
+      opacity: 0.96,
     });
   } else {
     page.drawText("FRdoc", {
