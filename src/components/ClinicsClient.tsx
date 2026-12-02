@@ -41,6 +41,7 @@ import {
   EditTenantModal,
   TenantStatusModal,
 } from "@/components/TenantActionsModals";
+import { DEFAULT_PRIMARY_COLOR, normalizeHexColor } from "@/lib/color";
 import {
   CONTRACT_STATUS_META,
   getFidelityEndDate,
@@ -992,9 +993,9 @@ export function ClinicsClient() {
                     const isActive = tenant.status === "ativo";
                     const painelUrl = `https://${tenant.slug}.frdoc.com.br`;
                     const pwaUrl = `https://app-${tenant.slug}.frdoc.com.br`;
-                    const hexColor = (
-                      tenant.cor_primaria || "#0F766E"
-                    ).toUpperCase();
+                    const hexColor =
+                      normalizeHexColor(tenant.cor_primaria) ??
+                      DEFAULT_PRIMARY_COLOR;
 
                     return (
                       <tr

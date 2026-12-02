@@ -11,15 +11,18 @@ import {
   X,
 } from "lucide-react";
 import { PLATFORM_PLAN_OPTIONS } from "@/components/ProvisionClinicModal";
+import {
+  DEFAULT_PRIMARY_COLOR,
+  formatHexColorInput,
+  normalizeHexColor,
+  toColorPickerValue,
+} from "@/lib/color";
 import type {
   PlatformTenant,
   PlatformTenantStatus,
   UpdateTenantPayload,
   UpdateTenantResponse,
 } from "@/lib/platform-api";
-
-const DEFAULT_PRIMARY_COLOR = "#0F766E";
-const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 interface ModalApiError {
   status: number;
@@ -104,6 +107,7 @@ export function TenantStatusModal({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
+          cache: "no-store",
           body: JSON.stringify({ status: targetStatus } satisfies UpdateTenantPayload),
         }
       );
@@ -269,6 +273,9 @@ export function EditTenantModal({
   const [nome, setNome] = useState("");
   const [plano, setPlano] = useState("profissional");
   const [corPrimaria, setCorPrimaria] = useState(DEFAULT_PRIMARY_COLOR);
+  const [pickerColor, setPickerColor] = useState(() =>
+    toColorPickerValue(DEFAULT_PRIMARY_COLOR)
+  );
   const [whatsapp, setWhatsapp] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
 
@@ -278,9 +285,12 @@ export function EditTenantModal({
 
   useEffect(() => {
     if (!open || !tenant) return;
+    const initialColor =
+      normalizeHexColor(tenant.cor_primaria) ?? DEFAULT_PRIMARY_COLOR;
     setNome(tenant.nome ?? "");
     setPlano(tenant.plano || "profissional");
-    setCorPrimaria(tenant.cor_primaria || DEFAULT_PRIMARY_COLOR);
+    setCorPrimaria(initialColor);
+    setPickerColor(toColorPickerValue(initialColor));
     setWhatsapp(tenant.whatsapp ?? "");
     setLogoUrl(tenant.logo_url ?? "");
     setSaving(false);
@@ -290,13 +300,35 @@ export function EditTenantModal({
 
   if (!open || !tenant) return null;
 
-  const safeColorPicker = HEX_COLOR_REGEX.test(corPrimaria.trim())
-    ? corPrimaria.trim()
-    : DEFAULT_PRIMARY_COLOR;
-
   const hasCustomPlan = !PLATFORM_PLAN_OPTIONS.some(
     (opt) => opt.value === plano
   );
+
+  function handleColorPickerChange(rawValue: string) {
+    const normalized = normalizeHexColor(rawValue);
+    if (!normalized) return;
+    setCorPrimaria(normalized);
+    setPickerColor(normalized.toLowerCase());
+    setValidationError(null);
+  }
+
+  function handleColorTextChange(rawValue: string) {
+    const formatted = formatHexColorInput(rawValue);
+    setCorPrimaria(formatted);
+    const valid = normalizeHexColor(formatted);
+    if (valid) {
+      setPickerColor(valid.toLowerCase());
+    }
+    setValidationError(null);
+  }
+
+  function handleColorTextBlur() {
+    const valid = normalizeHexColor(corPrimaria);
+    if (valid) {
+      setCorPrimaria(valid);
+      setPickerColor(valid.toLowerCase());
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -305,24 +337,50 @@ export function EditTenantModal({
     setValidationError(null);
     setApiError(null);
 
-    if (nome.trim().length < 2) {
+    const cleanName = nome.trim();
+    if (cleanName.length < 2) {
       setValidationError("Informe o nome da clínica (mínimo de 2 caracteres).");
       return;
     }
 
-    const trimmedColor = corPrimaria.trim();
-    if (trimmedColor && !HEX_COLOR_REGEX.test(trimmedColor)) {
-      setValidationError("A cor primária deve estar no formato hexadecimal #RRGGBB.");
+    const normalizedColor = normalizeHexColor(corPrimaria);
+    if (!normalizedColor) {
+      setValidationError(
+        "Informe a cor primária no formato hexadecimal #RRGGBB (ex.: #0F766E)."
+      );
       return;
     }
 
+    setCorPrimaria(normalizedColor);
+    setPickerColor(normalizedColor.toLowerCase());
+
+    const cleanLogoUrl = logoUrl.trim();
+    if (cleanLogoUrl && !/^(https?:\/\/|\/)/i.test(cleanLogoUrl)) {
+      setValidationError(
+        "A URL do logo deve iniciar com https://, http:// ou /."
+      );
+      return;
+    }
+
+    const cleanWhatsapp = whatsapp.trim();
+
     const payload: UpdateTenantPayload = {
-      nome: nome.trim(),
+      nome: cleanName,
       plano,
-      cor_primaria: trimmedColor ? trimmedColor.toUpperCase() : undefined,
-      whatsapp: whatsapp.trim() || undefined,
-      logo_url: logoUrl.trim() || undefined,
+      cor_primaria: normalizedColor,
     };
+
+    if (cleanWhatsapp) {
+      payload.whatsapp = cleanWhatsapp;
+    } else if (tenant.whatsapp) {
+      payload.whatsapp = null;
+    }
+
+    if (cleanLogoUrl) {
+      payload.logo_url = cleanLogoUrl;
+    } else if (tenant.logo_url) {
+      payload.logo_url = null;
+    }
 
     setSaving(true);
     try {
@@ -331,14 +389,30 @@ export function EditTenantModal({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
+          cache: "no-store",
           body: JSON.stringify(payload),
         }
       );
 
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.sucesso) {
+      if (res.ok && data?.sucesso && data?.tenant) {
         const parsed = data as UpdateTenantResponse;
+        const returnedColor = normalizeHexColor(parsed.tenant.cor_primaria);
+
         onUpdated(parsed.tenant);
+
+        if (
+          parsed.cor_primaria_sincronizada === false ||
+          returnedColor !== normalizedColor
+        ) {
+          setApiError({
+            status: 422,
+            code: "COLOR_NOT_PERSISTED",
+            message: `Os dados foram enviados à plataforma, mas a API da VPS não persistiu a cor primária ${normalizedColor} (valor retornado: ${parsed.tenant.cor_primaria ?? "vazio"}).`,
+          });
+          return;
+        }
+
         onClose();
         return;
       }
@@ -402,19 +476,19 @@ export function EditTenantModal({
               required
               value={nome}
               onChange={(e) => setNome(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div>
+            <div className="min-w-0">
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 Plano
               </label>
               <select
                 value={plano}
                 onChange={(e) => setPlano(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
               >
                 {hasCustomPlan && (
                   <option value={plano}>{plano}</option>
@@ -427,32 +501,38 @@ export function EditTenantModal({
               </select>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
+            <div className="min-w-0">
+              <label
+                htmlFor="edit-tenant-primary-color"
+                className="mb-1 block text-xs font-medium text-slate-700"
+              >
                 Cor Primária (#RRGGBB)
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex w-full min-w-0 items-center gap-2">
                 <input
                   type="color"
                   aria-label="Seletor de cor primária"
-                  value={safeColorPicker}
-                  onChange={(e) => setCorPrimaria(e.target.value.toUpperCase())}
-                  className="h-9.5 w-11 cursor-pointer rounded-lg border border-slate-300 bg-white p-1"
+                  value={pickerColor}
+                  onChange={(e) => handleColorPickerChange(e.target.value)}
+                  className="h-10 w-10 shrink-0 cursor-pointer rounded-xl border border-slate-300 bg-white p-1 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 [&::-moz-color-swatch]:rounded-lg [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-lg [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
                 />
                 <input
+                  id="edit-tenant-primary-color"
                   type="text"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={corPrimaria}
-                  onChange={(e) => setCorPrimaria(e.target.value)}
+                  onChange={(e) => handleColorTextChange(e.target.value)}
+                  onBlur={handleColorTextBlur}
                   placeholder="#0F766E"
-                  maxLength={7}
-                  className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-mono-num text-sm text-slate-900 uppercase outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                  className="h-10 min-w-0 w-full flex-1 rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 uppercase outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                 />
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div>
+            <div className="min-w-0">
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 WhatsApp
               </label>
@@ -461,20 +541,21 @@ export function EditTenantModal({
                 value={whatsapp}
                 onChange={(e) => setWhatsapp(e.target.value)}
                 placeholder="(31) 99999-9999"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="mb-1 block text-xs font-medium text-slate-700">
                 URL do Logo
               </label>
               <input
-                type="url"
+                type="text"
+                inputMode="url"
                 value={logoUrl}
                 onChange={(e) => setLogoUrl(e.target.value)}
                 placeholder="https://cdn.clinica.com.br/logo.png"
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
           </div>

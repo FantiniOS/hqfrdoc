@@ -1,6 +1,8 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminApiSession } from "@/lib/auth-server";
+import { HEX_COLOR_REGEX } from "@/lib/color";
 import {
   platformErrorResponse,
   provisionPlatformClinic,
@@ -30,6 +32,15 @@ const RESERVED_SLUGS = new Set([
 const emptyToUndefined = (val: unknown) =>
   typeof val === "string" && val.trim() === "" ? undefined : val;
 
+const preprocessOptionalHexColor = (val: unknown): unknown => {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  return trimmed.startsWith("#")
+    ? trimmed.toUpperCase()
+    : `#${trimmed.toUpperCase()}`;
+};
+
 const provisionSchema = z.object({
   slug: z
     .string()
@@ -48,11 +59,10 @@ const provisionSchema = z.object({
   nome: z.string().trim().min(2, "Informe o nome da clínica.").max(150),
   plano: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(50).optional()),
   cor_primaria: z.preprocess(
-    emptyToUndefined,
+    preprocessOptionalHexColor,
     z
       .string()
-      .trim()
-      .regex(/^#[0-9a-fA-F]{6}$/, "Cor primária deve estar no formato #RRGGBB.")
+      .regex(HEX_COLOR_REGEX, "Cor primária deve estar no formato #RRGGBB.")
       .optional()
   ),
   logo_url: z.preprocess(emptyToUndefined, z.string().trim().max(500).optional()),
@@ -91,6 +101,7 @@ export async function POST(request: Request) {
   try {
     const payload = parsed.data as ProvisionClinicPayload;
     const result = await provisionPlatformClinic(payload);
+    revalidatePath("/clinicas");
     return NextResponse.json(result, {
       status: 201,
       headers: { "Cache-Control": "no-store" },

@@ -8,6 +8,7 @@
 //  - nunca logar a chave nem senhas (ex.: senha_temporaria).
 // ============================================================================
 import { NextResponse } from "next/server";
+import { normalizeHexColor } from "@/lib/color";
 
 export const PLATFORM_TIMEOUT_PROVISION_MS = 30_000;
 export const PLATFORM_TIMEOUT_DEFAULT_MS = 10_000;
@@ -78,6 +79,7 @@ export interface UpdateTenantResponse {
   tenant: PlatformTenant;
   cache_invalidado: boolean;
   pool_evicted: boolean;
+  cor_primaria_sincronizada?: boolean;
 }
 
 export class PlatformApiError extends Error {
@@ -132,12 +134,39 @@ function isConnectionError(err: unknown): boolean {
 
 function safeUpstreamMessage(data: unknown, fallback: string): string {
   if (data && typeof data === "object") {
-    const msg = (data as { message?: unknown }).message;
-    if (typeof msg === "string" && msg.trim()) {
-      return msg.trim().slice(0, 300);
+    const record = data as Record<string, unknown>;
+    for (const candidate of [record.message, record.detail, record.detalhes]) {
+      if (typeof candidate === "string" && candidate.trim()) {
+        return candidate.trim().slice(0, 300);
+      }
+    }
+    if (
+      typeof record.error === "string" &&
+      record.error.trim() &&
+      !/^[A-Z0-9_]{2,60}$/.test(record.error.trim())
+    ) {
+      return record.error.trim().slice(0, 300);
+    }
+    if (Array.isArray(record.issues) && record.issues.length > 0) {
+      const first = record.issues[0];
+      if (
+        first &&
+        typeof first === "object" &&
+        typeof (first as { message?: unknown }).message === "string" &&
+        (first as { message: string }).message.trim()
+      ) {
+        return (first as { message: string }).message.trim().slice(0, 300);
+      }
     }
   }
   return fallback;
+}
+
+function normalizeTenantRecord(tenant: PlatformTenant): PlatformTenant {
+  if (!tenant || typeof tenant !== "object") return tenant;
+  const normalizedColor = normalizeHexColor(tenant.cor_primaria);
+  if (!normalizedColor) return tenant;
+  return { ...tenant, cor_primaria: normalizedColor };
 }
 
 function safeUpstreamCode(data: unknown, fallback: string): string {
@@ -209,10 +238,17 @@ async function platformRequest<T>(
   }
 
   const status = response.status;
-  if (status === 400 || status === 404 || status === 409) {
+  if (status === 400 || status === 404 || status === 409 || status === 422) {
     throw new PlatformApiError(
       status,
-      safeUpstreamCode(data, status === 409 ? "CONFLICT" : status === 404 ? "NOT_FOUND" : "INVALID_REQUEST"),
+      safeUpstreamCode(
+        data,
+        status === 409
+          ? "CONFLICT"
+          : status === 404
+            ? "NOT_FOUND"
+            : "INVALID_REQUEST"
+      ),
       safeUpstreamMessage(data, "Requisição recusada pela plataforma.")
     );
   }
@@ -237,31 +273,49 @@ async function platformRequest<T>(
   );
 }
 
-export function listPlatformTenants(): Promise<PlatformListTenantsResponse> {
-  return platformRequest<PlatformListTenantsResponse>("GET", "/api/internal/tenants", {
-    timeoutMs: PLATFORM_TIMEOUT_DEFAULT_MS,
-  });
+export async function listPlatformTenants(): Promise<PlatformListTenantsResponse> {
+  const data = await platformRequest<PlatformListTenantsResponse>(
+    "GET",
+    "/api/internal/tenants",
+    {
+      timeoutMs: PLATFORM_TIMEOUT_DEFAULT_MS,
+    }
+  );
+  return {
+    ...data,
+    tenants: Array.isArray(data.tenants)
+      ? data.tenants.map(normalizeTenantRecord)
+      : [],
+  };
 }
 
-export function provisionPlatformClinic(
+export async function provisionPlatformClinic(
   payload: ProvisionClinicPayload
 ): Promise<ProvisionClinicResponse> {
-  return platformRequest<ProvisionClinicResponse>(
+  const data = await platformRequest<ProvisionClinicResponse>(
     "POST",
     "/api/internal/provisionar-clinica",
     { body: payload, timeoutMs: PLATFORM_TIMEOUT_PROVISION_MS }
   );
+  return {
+    ...data,
+    tenant: data.tenant ? normalizeTenantRecord(data.tenant) : data.tenant,
+  };
 }
 
-export function updatePlatformTenant(
+export async function updatePlatformTenant(
   slug: string,
   payload: UpdateTenantPayload
 ): Promise<UpdateTenantResponse> {
-  return platformRequest<UpdateTenantResponse>(
+  const data = await platformRequest<UpdateTenantResponse>(
     "PATCH",
     `/api/internal/tenants/${encodeURIComponent(slug)}`,
     { body: payload, timeoutMs: PLATFORM_TIMEOUT_DEFAULT_MS }
   );
+  return {
+    ...data,
+    tenant: data.tenant ? normalizeTenantRecord(data.tenant) : data.tenant,
+  };
 }
 
 /** Converte qualquer erro em resposta HTTP limpa (sem vazar detalhes internos). */

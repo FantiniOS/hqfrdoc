@@ -17,6 +17,12 @@ import {
   X,
 } from "lucide-react";
 import type { ClinicRecord } from "@/components/ClinicModal";
+import {
+  DEFAULT_PRIMARY_COLOR,
+  formatHexColorInput,
+  normalizeHexColor,
+  toColorPickerValue,
+} from "@/lib/color";
 import type {
   PlatformTenant,
   ProvisionClinicPayload,
@@ -48,9 +54,7 @@ export const PLATFORM_PLAN_OPTIONS = [
   { value: "demo", label: "Demo" },
 ] as const;
 
-const DEFAULT_PRIMARY_COLOR = "#0F766E";
 const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,40}[a-z0-9])?$/;
-const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 /**
  * Converte um subdomínio comercial (ex.: "clinica.frdoc.com.br", "https://clinica.frdoc.com.br" ou "Clínica Vida")
@@ -135,6 +139,9 @@ export function ProvisionClinicModal({
   const [slug, setSlug] = useState("");
   const [plano, setPlano] = useState("profissional");
   const [corPrimaria, setCorPrimaria] = useState(DEFAULT_PRIMARY_COLOR);
+  const [pickerColor, setPickerColor] = useState(() =>
+    toColorPickerValue(DEFAULT_PRIMARY_COLOR)
+  );
   const [whatsapp, setWhatsapp] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
 
@@ -162,6 +169,7 @@ export function ProvisionClinicModal({
       setSlug(sanitizeSubdomainToSlug(clinic.subdomain));
       setPlano(mapPlanTierToPlatformPlan(clinic.planTier));
       setCorPrimaria(DEFAULT_PRIMARY_COLOR);
+      setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
       setWhatsapp(clinic.whatsapp ?? "");
       setLogoUrl("");
       setDiretoriaNome(clinic.responsibleName ?? "");
@@ -172,6 +180,7 @@ export function ProvisionClinicModal({
       setSlug("");
       setPlano("profissional");
       setCorPrimaria(DEFAULT_PRIMARY_COLOR);
+      setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
       setWhatsapp("");
       setLogoUrl("");
       setDiretoriaNome("");
@@ -190,9 +199,31 @@ export function ProvisionClinicModal({
     return validatePlatformSlug(normalizedSlug);
   }, [slug, normalizedSlug]);
 
-  const safeColorPickerValue = HEX_COLOR_REGEX.test(corPrimaria.trim())
-    ? corPrimaria.trim()
-    : DEFAULT_PRIMARY_COLOR;
+  function handleColorPickerChange(rawValue: string) {
+    const normalized = normalizeHexColor(rawValue);
+    if (!normalized) return;
+    setCorPrimaria(normalized);
+    setPickerColor(normalized.toLowerCase());
+    setValidationError(null);
+  }
+
+  function handleColorTextChange(rawValue: string) {
+    const formatted = formatHexColorInput(rawValue);
+    setCorPrimaria(formatted);
+    const valid = normalizeHexColor(formatted);
+    if (valid) {
+      setPickerColor(valid.toLowerCase());
+    }
+    setValidationError(null);
+  }
+
+  function handleColorTextBlur() {
+    const valid = normalizeHexColor(corPrimaria);
+    if (valid) {
+      setCorPrimaria(valid);
+      setPickerColor(valid.toLowerCase());
+    }
+  }
 
   if (!open) return null;
 
@@ -252,9 +283,13 @@ export function ProvisionClinicModal({
       return;
     }
 
-    const trimmedColor = corPrimaria.trim();
-    if (trimmedColor && !HEX_COLOR_REGEX.test(trimmedColor)) {
-      setValidationError("A cor primária deve estar no formato hexadecimal #RRGGBB.");
+    const normalizedColor = corPrimaria.trim()
+      ? normalizeHexColor(corPrimaria)
+      : DEFAULT_PRIMARY_COLOR;
+    if (!normalizedColor) {
+      setValidationError(
+        "A cor primária deve estar no formato hexadecimal #RRGGBB."
+      );
       return;
     }
 
@@ -277,7 +312,7 @@ export function ProvisionClinicModal({
       slug: finalSlug,
       nome: nome.trim(),
       plano,
-      cor_primaria: trimmedColor ? trimmedColor.toUpperCase() : DEFAULT_PRIMARY_COLOR,
+      cor_primaria: normalizedColor,
       whatsapp: whatsapp.trim() || undefined,
       logo_url: logoUrl.trim() || undefined,
       diretoria: {
@@ -663,14 +698,14 @@ export function ProvisionClinicModal({
                   )}
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-medium text-slate-700">
                     Plano na Plataforma
                   </label>
                   <select
                     value={plano}
                     onChange={(e) => setPlano(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                   >
                     {PLATFORM_PLAN_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -680,27 +715,33 @@ export function ProvisionClinicModal({
                   </select>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="provision-tenant-primary-color"
+                    className="mb-1 block text-xs font-medium text-slate-700"
+                  >
                     Cor Primária (#RRGGBB)
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex w-full min-w-0 items-center gap-2">
                     <input
                       type="color"
                       aria-label="Seletor de cor primária"
-                      value={safeColorPickerValue}
+                      value={pickerColor}
                       onChange={(e) =>
-                        setCorPrimaria(e.target.value.toUpperCase())
+                        handleColorPickerChange(e.target.value)
                       }
-                      className="h-9.5 w-11 cursor-pointer rounded-lg border border-slate-300 bg-white p-1"
+                      className="h-10 w-10 shrink-0 cursor-pointer rounded-xl border border-slate-300 bg-white p-1 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 [&::-moz-color-swatch]:rounded-lg [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch]:rounded-lg [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0"
                     />
                     <input
+                      id="provision-tenant-primary-color"
                       type="text"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={corPrimaria}
-                      onChange={(e) => setCorPrimaria(e.target.value)}
+                      onChange={(e) => handleColorTextChange(e.target.value)}
+                      onBlur={handleColorTextBlur}
                       placeholder="#0F766E"
-                      maxLength={7}
-                      className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-mono-num text-sm text-slate-900 uppercase outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                      className="h-10 min-w-0 w-full flex-1 rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 uppercase outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                     />
                   </div>
                 </div>

@@ -1,6 +1,8 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminApiSession } from "@/lib/auth-server";
+import { HEX_COLOR_REGEX, normalizeHexColor } from "@/lib/color";
 import {
   platformErrorResponse,
   updatePlatformTenant,
@@ -17,17 +19,25 @@ const nullableTrimmed = (max: number) =>
     z.string().trim().max(max).nullable()
   );
 
+const preprocessHexColor = (val: unknown): unknown => {
+  if (typeof val !== "string") return val;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  return trimmed.startsWith("#")
+    ? trimmed.toUpperCase()
+    : `#${trimmed.toUpperCase()}`;
+};
+
 const updateSchema = z
   .object({
     status: z.enum(["ativo", "suspenso"]),
     nome: z.string().trim().min(2).max(255),
     plano: z.string().trim().min(1).max(50),
     cor_primaria: z.preprocess(
-      (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+      preprocessHexColor,
       z
         .string()
-        .trim()
-        .regex(/^#[0-9a-fA-F]{6}$/, "Cor primária deve estar no formato #RRGGBB.")
+        .regex(HEX_COLOR_REGEX, "Cor primária deve estar no formato #RRGGBB.")
         .nullable()
     ),
     logo_url: nullableTrimmed(500),
@@ -76,8 +86,33 @@ export async function PATCH(
   }
 
   try {
-    const result = await updatePlatformTenant(slug, parsed.data as UpdateTenantPayload);
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+    const payload = parsed.data as UpdateTenantPayload;
+    const result = await updatePlatformTenant(slug, payload);
+
+    const requestedColor =
+      typeof payload.cor_primaria === "string"
+        ? normalizeHexColor(payload.cor_primaria)
+        : null;
+    const returnedColor = normalizeHexColor(result.tenant?.cor_primaria);
+    const corPrimariaSincronizada =
+      !requestedColor || returnedColor === requestedColor;
+
+    if (!corPrimariaSincronizada) {
+      console.warn(
+        "[api/plataforma/tenants/[slug] PATCH] cor_primaria não refletida no retorno da plataforma",
+        { slug, requestedColor, returnedColor }
+      );
+    }
+
+    revalidatePath("/clinicas");
+
+    return NextResponse.json(
+      {
+        ...result,
+        cor_primaria_sincronizada: corPrimariaSincronizada,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return platformErrorResponse(err, "api/plataforma/tenants/[slug] PATCH");
   }
