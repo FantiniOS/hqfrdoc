@@ -49,9 +49,9 @@ import type {
 } from "@/lib/platform-api";
 import {
   CLINIC_STATUS_META,
+  getClinicPlanMeta,
   getTierCeilingAlert,
   INFRA_TYPE_LABELS,
-  PLAN_TIER_LABELS,
 } from "@/lib/pricing";
 
 type ClinicsSubTab = "comercial" | "plataforma";
@@ -577,7 +577,10 @@ export function ClinicsClient() {
                   ) : (
                     filteredClinics.map((clinic) => {
                       const statusMeta = CLINIC_STATUS_META[clinic.status];
-                      const tierMeta = PLAN_TIER_LABELS[clinic.planTier];
+                      const tierMeta = getClinicPlanMeta(
+                        clinic.planTier,
+                        clinic.activeDoctors
+                      );
                       const ceilingAlert = getTierCeilingAlert(
                         clinic.planTier,
                         clinic.activeDoctors
@@ -612,8 +615,8 @@ export function ClinicsClient() {
                                 {clinic.name}
                               </span>
                               {clinic.isFounder && (
-                                <span className="text-[10px] font-medium text-amber-700">
-                                  · Fundadora
+                                <span className="text-[10px] font-medium text-emerald-700">
+                                  · Abertura
                                 </span>
                               )}
                             </div>

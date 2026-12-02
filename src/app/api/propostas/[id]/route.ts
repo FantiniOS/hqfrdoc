@@ -6,6 +6,9 @@ import { parseDateInputToUTC } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import {
   calcularPropostaFRdoc,
+  FORMA_PAGAMENTO_SETUP_ABERTURA,
+  FORMAS_PAGAMENTO_SETUP_ANUAL,
+  inferModalidadeCobranca,
   normalizeServicosOpcionais,
 } from "@/lib/proposta-pricing";
 
@@ -40,6 +43,7 @@ const patchPropostaSchema = z.object({
     .enum(["RASCUNHO", "ENVIADA", "ACEITA", "RECUSADA", "EXPIRADA"])
     .optional(),
   quantidadeMedicos: z.coerce.number().int().min(1).max(500).optional(),
+  modalidade: z.enum(["MENSAL", "ANUAL"]).optional(),
   clinicaFundadora: z.boolean().optional(),
   setupFinal: z.coerce.number().int().min(0).optional().nullable(),
   mensalidadeFinal: z.coerce.number().int().min(0).optional().nullable(),
@@ -137,12 +141,17 @@ export async function PATCH(
 
     const data = parsed.data;
 
-    // Atualização rápida apenas de status ou campos parciais
+    // Atualização rápida apenas de status ou campos não financeiros preserva integralmente valores legados salvos
     const nextMedicos = data.quantidadeMedicos ?? existing.quantidadeMedicos;
+    const nextFormaRaw = data.formaPagamentoSetup ?? existing.formaPagamentoSetup;
+    const nextModalidade =
+      data.modalidade ?? inferModalidadeCobranca(nextFormaRaw);
     const nextFundadora =
-      data.clinicaFundadora !== undefined
-        ? data.clinicaFundadora
-        : existing.clinicaFundadora;
+      nextModalidade === "ANUAL"
+        ? false
+        : data.clinicaFundadora !== undefined
+          ? data.clinicaFundadora
+          : existing.clinicaFundadora;
     const nextOpcionais =
       data.servicosOpcionais !== undefined
         ? normalizeServicosOpcionais(data.servicosOpcionais)
@@ -150,27 +159,33 @@ export async function PATCH(
 
     const pricingChanged =
       data.quantidadeMedicos !== undefined ||
+      data.modalidade !== undefined ||
       data.clinicaFundadora !== undefined ||
       data.setupFinal !== undefined ||
-      data.mensalidadeFinal !== undefined;
+      data.mensalidadeFinal !== undefined ||
+      data.formaPagamentoSetup !== undefined;
 
-    const calc = calcularPropostaFRdoc({
-      quantidadeMedicos: nextMedicos,
-      clinicaFundadora: nextFundadora,
-      setupFinalOverrideCents:
-        data.setupFinal !== undefined
-          ? data.setupFinal
-          : pricingChanged
-            ? null
-            : existing.setupFinal,
-      mensalidadeFinalOverrideCents:
-        data.mensalidadeFinal !== undefined
-          ? data.mensalidadeFinal
-          : pricingChanged
-            ? null
-            : existing.mensalidadeFinal,
-      servicosOpcionais: nextOpcionais,
-    });
+    const nextFormaResolvida =
+      nextModalidade === "ANUAL"
+        ? inferModalidadeCobranca(nextFormaRaw) === "ANUAL"
+          ? nextFormaRaw
+          : FORMAS_PAGAMENTO_SETUP_ANUAL[0]
+        : nextFundadora && data.clinicaFundadora !== undefined && !data.formaPagamentoSetup
+          ? FORMA_PAGAMENTO_SETUP_ABERTURA
+          : nextFormaRaw;
+
+    const calc = pricingChanged
+      ? calcularPropostaFRdoc({
+          quantidadeMedicos: nextMedicos,
+          modalidade: nextModalidade,
+          clinicaFundadora: nextFundadora,
+          setupFinalOverrideCents:
+            data.setupFinal !== undefined ? data.setupFinal : null,
+          mensalidadeFinalOverrideCents:
+            data.mensalidadeFinal !== undefined ? data.mensalidadeFinal : null,
+          servicosOpcionais: nextOpcionais,
+        })
+      : null;
 
     let nextClienteId = existing.clienteId;
     if (data.clienteId !== undefined) {
@@ -218,15 +233,24 @@ export async function PATCH(
           : existing.dataEmissao,
         validadeDias: data.validadeDias ?? existing.validadeDias,
         status: data.status ?? existing.status,
-        faixa: calc.faixa,
-        quantidadeMedicos: calc.quantidadeMedicos,
-        clinicaFundadora: calc.clinicaFundadora,
-        setupTabela: calc.setupTabelaCents,
-        setupFinal: calc.setupFinalCents,
-        mensalidadeBase: calc.mensalidadeBaseCents,
-        mensalidadeFinal: calc.mensalidadeFinalCents,
-        formaPagamentoSetup:
-          data.formaPagamentoSetup ?? existing.formaPagamentoSetup,
+        faixa: calc ? calc.faixa : existing.faixa,
+        quantidadeMedicos: calc
+          ? calc.quantidadeMedicos
+          : existing.quantidadeMedicos,
+        clinicaFundadora: calc
+          ? calc.clinicaFundadora
+          : existing.clinicaFundadora,
+        setupTabela: calc ? calc.setupTabelaCents : existing.setupTabela,
+        setupFinal: calc ? calc.setupFinalCents : existing.setupFinal,
+        mensalidadeBase: calc
+          ? calc.mensalidadeBaseCents
+          : existing.mensalidadeBase,
+        mensalidadeFinal: calc
+          ? calc.mensalidadeFinalCents
+          : existing.mensalidadeFinal,
+        formaPagamentoSetup: pricingChanged
+          ? nextFormaResolvida
+          : existing.formaPagamentoSetup,
         diaVencimento: data.diaVencimento ?? existing.diaVencimento,
         servicosOpcionais: nextOpcionais as unknown as Prisma.InputJsonValue,
         observacoesComerciais:

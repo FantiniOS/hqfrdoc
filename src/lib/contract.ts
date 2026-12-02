@@ -8,7 +8,7 @@ import {
   getTodaySaoPaulo,
   parseDateInputToUTC,
 } from "@/lib/format";
-import { INFRA_TYPE_LABELS, PLAN_TIER_LABELS } from "@/lib/pricing";
+import { getClinicPlanMeta, INFRA_TYPE_LABELS } from "@/lib/pricing";
 
 export type ContractStatusValue = "DRAFT" | "SENT" | "SIGNED";
 
@@ -54,16 +54,22 @@ export function computeSha256Hex(content: string): string {
   return crypto.createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-export function getTierDoctorRangeText(planTier: PlanTier): string {
-  switch (planTier) {
-    case "SMALL":
-      return "1 a 2";
-    case "MEDIUM":
-      return "3 a 6";
-    case "LARGE":
-      return "7 a 15";
+export function getTierDoctorRangeText(
+  planTier: PlanTier,
+  activeDoctors?: number | null
+): string {
+  const plan = getClinicPlanMeta(planTier, activeDoctors);
+  switch (plan.code) {
+    case "SOLO":
+      return "1 médico ativo";
+    case "ESSENCIAL":
+      return "2 a 3 médicos ativos";
+    case "PRO":
+      return "4 a 7 médicos ativos";
+    case "PRIME":
+      return "8 a 15 médicos ativos";
     case "ENTERPRISE":
-      return "16 ou mais";
+      return "acima de 15 médicos ativos";
   }
 }
 
@@ -179,9 +185,12 @@ export function buildContractPayload(
     : null;
 
   const clinicRep = clinic.legalRepName?.trim() || clinic.responsibleName?.trim();
-  const planLabel = `${PLAN_TIER_LABELS[clinic.planTier].label} (${getTierDoctorRangeText(
-    clinic.planTier
-  )} médicos ativos)`;
+  const planMeta = getClinicPlanMeta(clinic.planTier, clinic.activeDoctors);
+  const planRangeText = getTierDoctorRangeText(
+    clinic.planTier,
+    clinic.activeDoctors
+  );
+  const planLabel = `${planMeta.label} (${planRangeText})`;
   const setupInstallments = Math.max(1, Math.trunc(clinic.setupInstallments ?? 1));
   const penaltyPct = settings.defaultFidelityPenaltyPct ?? 30;
   const suspensionDays = settings.defaultSuspensionDays || 15;
@@ -260,10 +269,10 @@ export function buildContractPayload(
     HORARIO_SUPORTE: supportHours,
     FORO_CONTRATO: court,
     DATA_CONTRATO: formatDateLongBR(startDate),
-    FAIXA_PLANO: PLAN_TIER_LABELS[clinic.planTier].label,
-    LIMITE_MEDICOS: getTierDoctorRangeText(clinic.planTier),
+    FAIXA_PLANO: planMeta.label,
+    LIMITE_MEDICOS: planRangeText,
     IS_FOUNDER_LABEL: clinic.isFounder
-      ? "Sim (condição especial aplicada)"
+      ? "Sim — Condição Abertura / Primeiras 5 Clínicas (isenção de setup mediante depoimento e autorização de referência)"
       : "Não",
     VALOR_MENSAL_FORMATADO: formatBRL(clinic.monthlyFeeCents),
     VALOR_SETUP_FORMATADO: formatBRL(clinic.setupFeeCents),
@@ -288,14 +297,14 @@ export function buildContractPayload(
     `1.2. Ambiente Exclusivo: A CONTRATADA disponibilizará à CONTRATANTE ambiente computacional isolado (servidor virtual dedicado e banco de dados exclusivo hospedados em território nacional), sem compartilhamento de base de dados com outras clínicas clientes.`,
     `1.3. O presente contrato não implica venda, cessão ou transferência de código-fonte, propriedade intelectual ou titularidade sobre o software ou infraestrutura.`,
     ``,
-    `CLÁUSULA 2ª — DAS FAIXAS DE USO E UPGRADE AUTOMÁTICO`,
-    `2.1. O licenciamento é enquadrado conforme o porte da clínica e a quantidade de profissionais médicos ativos cadastrados no sistema: Pequena (1 a 2 médicos), Média (3 a 6 médicos), Grande (7 a 15 médicos) ou Enterprise (16 ou mais médicos).`,
-    `2.2. Caso a CONTRATANTE ultrapasse o limite de médicos ativos da faixa contratada no Anexo I, o sistema realizará o reenquadramento automático para a faixa imediatamente superior no ciclo de faturamento subsequente, acompanhado da respectiva adequação da capacidade do servidor dedicado.`,
+    `CLÁUSULA 2ª — DOS PLANOS DE USO E ENQUADRAMENTO`,
+    `2.1. O licenciamento é enquadrado conforme a quantidade de profissionais médicos ativos cadastrados no sistema: Solo (1 médico ativo), Essencial (2 a 3 médicos ativos), Pro (4 a 7 médicos ativos), Prime (8 a 15 médicos ativos) ou Enterprise (acima de 15 médicos ativos). Todos os planos incluem ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente.`,
+    `2.2. Caso a CONTRATANTE ultrapasse o limite de médicos ativos do plano contratado no Anexo I, o sistema realizará o reenquadramento automático para o plano imediatamente superior no ciclo de faturamento subsequente, acompanhado da respectiva adequação da capacidade do servidor dedicado.`,
     ``,
-    `CLÁUSULA 3ª — DOS VALORES, IMPLANTAÇÃO (SETUP), REAJUSTE E INADIMPLÊNCIA`,
+    `CLÁUSULA 3ª — DOS VALORES, IMPLANTAÇÃO (SETUP), GARANTIA DE 15 DIAS, REAJUSTE E INADIMPLÊNCIA`,
     `3.1. Pelos serviços contratados, a CONTRATANTE pagará os valores de Implantação (Setup) e Mensalidade Recorrente especificados no Anexo I — Quadro Resumo Comercial, via PIX ou boleto bancário, até o dia ${v.DIA_VENCIMENTO} de cada mês.`,
-    `3.2. A taxa de Implantação (Setup) remunera o provisionamento do servidor exclusivo, configuração de domínio/SSL e preparação inicial do ambiente, não sendo reembolsável após a entrega do acesso.`,
-    `3.3. Condição de Clínica Fundadora (aplicável apenas se assinalado no Anexo I): O desconto promocional concedido na condição de Clínica Fundadora vincula-se à manutenção ininterrupta do contrato e à pontualidade dos pagamentos, perdendo-se definitivamente em caso de cancelamento ou inadimplência superior a 30 (trinta) dias.`,
+    `3.2. Garantia Comercial de 15 Dias: A CONTRATANTE dispõe de garantia comercial de 15 (quinze) dias corridos, contados da liberação inicial do ambiente, para solicitar o cancelamento sem burocracia com reembolso integral (100%) dos valores pagos caso a clínica não se adapte à plataforma. Após o período de garantia, a taxa de Implantação (Setup) não é reembolsável.`,
+    `3.3. Condição Especial de Abertura / Primeiras 5 Clínicas (aplicável apenas se assinalado no Anexo I): A isenção integral da taxa de implantação (Setup R$ 0,00) na modalidade mensal é concedida mediante entrega de depoimento e autorização de referência comercial da clínica, mantendo-se integral o valor da mensalidade oficial.`,
     `3.4. Inadimplência e Suspensão: O atraso no pagamento sujeitará o débito a multa moratória de 2% (dois por cento) e juros de 1% (um por cento) ao mês, calculados pro rata die. Persistindo o atraso por mais de ${v.DIAS_SUSPENSAO} dias corridos após notificação, o acesso ao sistema poderá ser temporariamente suspenso sem exclusão dos dados, sendo restabelecido em até 1 (um) dia útil após a compensação do pagamento.`,
     `3.5. Reajuste: Os valores mensais serão reajustados anualmente, a cada 12 (doze) meses de vigência, pela variação positiva acumulada do IPCA (IBGE) ou outro índice oficial que venha a substituí-lo.`,
     ``,
@@ -333,8 +342,8 @@ export function buildContractPayload(
     `ANEXO I — QUADRO RESUMO COMERCIAL`,
     `• Clínica Contratante: ${v.CLINICA_RAZAO_SOCIAL} — CNPJ ${v.CLINICA_CNPJ}`,
     `• Endereço de Acesso Dedicado: ${v.CLINICA_SUBDOMINIO}`,
-    `• Faixa / Porte Contratado: ${v.FAIXA_PLANO} (${v.LIMITE_MEDICOS} médicos ativos)`,
-    `• Clínica Fundadora: ${v.IS_FOUNDER_LABEL}`,
+    `• Plano Contratado: ${v.FAIXA_PLANO} (${v.LIMITE_MEDICOS})`,
+    `• Condição Especial (Abertura / Primeiras 5): ${v.IS_FOUNDER_LABEL}`,
     `• Valor da Mensalidade: ${v.VALOR_MENSAL_FORMATADO}`,
     `• Dia de Vencimento: Todo dia ${v.DIA_VENCIMENTO} de cada mês`,
     `• Taxa de Implantação (Setup): ${v.VALOR_SETUP_FORMATADO} (${v.PARCELAMENTO_SETUP})`,

@@ -81,6 +81,7 @@ export default async function EditarPropostaPage({
         dataEmissao: proposta.dataEmissao.toISOString(),
         validadeDias: proposta.validadeDias,
         status: proposta.status,
+        faixa: proposta.faixa,
         quantidadeMedicos: proposta.quantidadeMedicos,
         clinicaFundadora: proposta.clinicaFundadora,
         setupTabela: proposta.setupTabela,

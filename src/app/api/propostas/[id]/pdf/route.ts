@@ -38,7 +38,7 @@ export async function GET(
       .slice(0, 42);
 
     const dateStr = dateToInputYMD(proposta.dataEmissao) || "2026-01-01";
-    const filename = `Proposta_FRdoc_2.0_${safeClinicSlug || proposta.numero}_${dateStr}.pdf`;
+    const filename = `Proposta_FRdoc_${safeClinicSlug || proposta.numero}_${dateStr}.pdf`;
 
     return new NextResponse(Buffer.from(pdfBytes), {
       status: 200,

@@ -3,20 +3,24 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import type { PropostaStatus } from "@prisma/client";
+import type { PropostaFaixa, PropostaStatus } from "@prisma/client";
 import {
   ArrowLeft,
   Building2,
+  CalendarCheck2,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   FileSignature,
   Loader2,
   Minus,
   Plus,
+  Printer,
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   UserPlus,
 } from "lucide-react";
@@ -33,9 +37,19 @@ import {
   buildPropostaWhatsAppMessage,
   calcularPropostaFRdoc,
   computeValidadeDate,
-  FORMAS_PAGAMENTO_SETUP,
+  CONDICAO_ABERTURA_META,
+  ESCOPO_INCLUSO_TODOS_PLANOS,
+  FORMA_PAGAMENTO_SETUP_ABERTURA,
+  FORMAS_PAGAMENTO_SETUP_ANUAL,
+  FORMAS_PAGAMENTO_SETUP_MENSAL,
+  GARANTIA_COMERCIAL_15_DIAS,
+  inferModalidadeCobranca,
+  isLegacyFundadoraDescontoParcial,
   PROPOSTA_STATUS_META,
   SERVICOS_OPCIONAIS_CATALOGO,
+  TABELA_PLANOS_OFICIAL,
+  type ModalidadeCobranca,
+  type PlanoOficialRow,
   type ServicoOpcionalItem,
 } from "@/lib/proposta-pricing";
 
@@ -65,6 +79,7 @@ export interface InitialPropostaData {
   dataEmissao: string;
   validadeDias: number;
   status: PropostaStatus;
+  faixa?: PropostaFaixa;
   quantidadeMedicos: number;
   clinicaFundadora: boolean;
   setupTabela: number;
@@ -122,6 +137,14 @@ function buildInitialOpcionaisState(
     }
   }
   return state;
+}
+
+function formatPriceInputForCalc(
+  cents: number,
+  isSobConsulta: boolean
+): string {
+  if (isSobConsulta && cents === 0) return "";
+  return centsToReaisString(cents);
 }
 
 export function PropostaEditorClient({
@@ -182,20 +205,30 @@ export function PropostaEditorClient({
 
   const initialMedicos =
     initialProposta?.quantidadeMedicos ?? preselectedClinic?.activeDoctors ?? 1;
-  const initialFundadora =
-    initialProposta?.clinicaFundadora ?? preselectedClinic?.isFounder ?? false;
+  const initialModalidade: ModalidadeCobranca = initialProposta
+    ? inferModalidadeCobranca(initialProposta.formaPagamentoSetup)
+    : "MENSAL";
+  const initialCondicaoAbertura =
+    initialModalidade === "MENSAL"
+      ? (initialProposta?.clinicaFundadora ?? preselectedClinic?.isFounder ?? false)
+      : false;
 
   const initialAutoCalc = useMemo(
     () =>
       calcularPropostaFRdoc({
         quantidadeMedicos: initialMedicos,
-        clinicaFundadora: initialFundadora,
+        modalidade: initialModalidade,
+        clinicaFundadora: initialCondicaoAbertura,
       }),
-    [initialMedicos, initialFundadora]
+    [initialMedicos, initialModalidade, initialCondicaoAbertura]
   );
 
   const [quantidadeMedicos, setQuantidadeMedicos] = useState(initialMedicos);
-  const [clinicaFundadora, setClinicaFundadora] = useState(initialFundadora);
+  const [modalidade, setModalidade] =
+    useState<ModalidadeCobranca>(initialModalidade);
+  const [condicaoAbertura, setCondicaoAbertura] = useState(
+    initialCondicaoAbertura
+  );
 
   const [setupManual, setSetupManual] = useState(
     initialProposta
@@ -204,23 +237,36 @@ export function PropostaEditorClient({
   );
   const [mensalidadeManual, setMensalidadeManual] = useState(
     initialProposta
-      ? initialProposta.mensalidadeFinal !== initialAutoCalc.mensalidadeFinalCents
+      ? initialProposta.mensalidadeFinal !==
+        initialAutoCalc.mensalidadeFinalCents
       : false
   );
-  const [setupInput, setSetupInput] = useState(
-    centsToReaisString(
-      initialProposta?.setupFinal ?? initialAutoCalc.setupFinalCents
-    )
-  );
-  const [mensalidadeInput, setMensalidadeInput] = useState(
-    centsToReaisString(
-      initialProposta?.mensalidadeFinal ?? initialAutoCalc.mensalidadeFinalCents
-    )
-  );
+
+  const [setupInput, setSetupInput] = useState(() => {
+    const val = initialProposta?.setupFinal ?? initialAutoCalc.setupFinalCents;
+    const isEnterpriseSobConsulta =
+      initialAutoCalc.isEnterprise &&
+      initialModalidade === "MENSAL" &&
+      !initialCondicaoAbertura &&
+      val === 0;
+    return formatPriceInputForCalc(val, isEnterpriseSobConsulta);
+  });
+
+  const [mensalidadeInput, setMensalidadeInput] = useState(() => {
+    const val =
+      initialProposta?.mensalidadeFinal ??
+      initialAutoCalc.mensalidadeFinalCents;
+    const isEnterpriseSobConsulta = initialAutoCalc.isEnterprise && val === 0;
+    return formatPriceInputForCalc(val, isEnterpriseSobConsulta);
+  });
 
   const [formaPagamentoSetup, setFormaPagamentoSetup] = useState(
     initialProposta?.formaPagamentoSetup ??
-      (initialFundadora ? "Cartão até 3x" : "PIX")
+      (initialModalidade === "ANUAL"
+        ? FORMAS_PAGAMENTO_SETUP_ANUAL[0]
+        : initialCondicaoAbertura
+          ? FORMA_PAGAMENTO_SETUP_ABERTURA
+          : FORMAS_PAGAMENTO_SETUP_MENSAL[0])
   );
   const [diaVencimento, setDiaVencimento] = useState(
     initialProposta?.diaVencimento ?? preselectedClinic?.dueDay ?? 10
@@ -249,19 +295,33 @@ export function PropostaEditorClient({
   const [copiedWa, setCopiedWa] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Sincroniza inputs de preço quando quantidade de médicos ou Clínica Fundadora mudar (se não estiver em override manual)
+  // Sincroniza inputs de preço quando quantidade de médicos, modalidade ou condição Abertura mudar (se não estiver em override manual)
   useEffect(() => {
     const auto = calcularPropostaFRdoc({
       quantidadeMedicos,
-      clinicaFundadora,
+      modalidade,
+      clinicaFundadora: condicaoAbertura,
     });
     if (!setupManual) {
-      setSetupInput(centsToReaisString(auto.setupFinalCents));
+      setSetupInput(
+        formatPriceInputForCalc(auto.setupFinalCents, auto.setupSobConsulta)
+      );
     }
     if (!mensalidadeManual) {
-      setMensalidadeInput(centsToReaisString(auto.mensalidadeFinalCents));
+      setMensalidadeInput(
+        formatPriceInputForCalc(
+          auto.mensalidadeFinalCents,
+          auto.mensalidadeSobConsulta
+        )
+      );
     }
-  }, [quantidadeMedicos, clinicaFundadora, setupManual, mensalidadeManual]);
+  }, [
+    quantidadeMedicos,
+    modalidade,
+    condicaoAbertura,
+    setupManual,
+    mensalidadeManual,
+  ]);
 
   const servicosOpcionaisSelecionados: ServicoOpcionalItem[] = useMemo(() => {
     const list: ServicoOpcionalItem[] = [];
@@ -284,18 +344,24 @@ export function PropostaEditorClient({
     () =>
       calcularPropostaFRdoc({
         quantidadeMedicos,
-        clinicaFundadora,
+        modalidade,
+        clinicaFundadora: condicaoAbertura,
         setupFinalOverrideCents: setupManual
-          ? parseBRLToCents(setupInput)
+          ? setupInput.trim() === ""
+            ? 0
+            : parseBRLToCents(setupInput)
           : null,
         mensalidadeFinalOverrideCents: mensalidadeManual
-          ? parseBRLToCents(mensalidadeInput)
+          ? mensalidadeInput.trim() === ""
+            ? 0
+            : parseBRLToCents(mensalidadeInput)
           : null,
         servicosOpcionais: servicosOpcionaisSelecionados,
       }),
     [
       quantidadeMedicos,
-      clinicaFundadora,
+      modalidade,
+      condicaoAbertura,
       setupManual,
       setupInput,
       mensalidadeManual,
@@ -303,6 +369,29 @@ export function PropostaEditorClient({
       servicosOpcionaisSelecionados,
     ]
   );
+
+  const isLegacyParcial = useMemo(
+    () =>
+      Boolean(
+        initialProposta &&
+          isLegacyFundadoraDescontoParcial(
+            condicaoAbertura,
+            initialProposta.setupTabela,
+            calc.setupFinalCents
+          )
+      ),
+    [initialProposta, condicaoAbertura, calc.setupFinalCents]
+  );
+
+  const paymentOptionsForMode = useMemo<string[]>(() => {
+    if (modalidade === "ANUAL") {
+      return [...FORMAS_PAGAMENTO_SETUP_ANUAL];
+    }
+    if (condicaoAbertura && calc.setupFinalCents === 0) {
+      return [FORMA_PAGAMENTO_SETUP_ABERTURA, ...FORMAS_PAGAMENTO_SETUP_MENSAL];
+    }
+    return [...FORMAS_PAGAMENTO_SETUP_MENSAL];
+  }, [modalidade, condicaoAbertura, calc.setupFinalCents]);
 
   const validadeDate = useMemo(
     () => computeValidadeDate(parseDateInputToUTC(dataEmissao), validadeDias),
@@ -330,13 +419,16 @@ export function PropostaEditorClient({
     setResponsavelEmail(clinic.email ?? "");
     setResponsavelWhatsapp(clinic.whatsapp ?? "");
     setQuantidadeMedicos(Math.max(1, clinic.activeDoctors));
-    setClinicaFundadora(clinic.isFounder);
+    setModalidade("MENSAL");
+    setCondicaoAbertura(clinic.isFounder);
     setDiaVencimento(clinic.dueDay || 10);
     setSetupManual(false);
     setMensalidadeManual(false);
-    if (clinic.isFounder) {
-      setFormaPagamentoSetup("Cartão até 3x");
-    }
+    setFormaPagamentoSetup(
+      clinic.isFounder
+        ? FORMA_PAGAMENTO_SETUP_ABERTURA
+        : FORMAS_PAGAMENTO_SETUP_MENSAL[0]
+    );
   }
 
   function handleSwitchToLead() {
@@ -344,23 +436,70 @@ export function PropostaEditorClient({
     setClienteId(null);
   }
 
-  function handleToggleFundadora(checked: boolean) {
-    setClinicaFundadora(checked);
-    setSetupManual(false);
-    if (checked && formaPagamentoSetup === "PIX") {
-      setFormaPagamentoSetup("Cartão até 3x");
+  function handleSelectPlanCard(plan: PlanoOficialRow) {
+    const inRange =
+      quantidadeMedicos >= plan.minMedicos &&
+      (plan.maxMedicos === null || quantidadeMedicos <= plan.maxMedicos);
+    if (!inRange) {
+      setQuantidadeMedicos(plan.minMedicos);
     }
+    setSetupManual(false);
+    setMensalidadeManual(false);
+  }
+
+  function handleSelectModalidade(nextMode: ModalidadeCobranca) {
+    setModalidade(nextMode);
+    setSetupManual(false);
+    if (nextMode === "ANUAL") {
+      setCondicaoAbertura(false);
+      setFormaPagamentoSetup(FORMAS_PAGAMENTO_SETUP_ANUAL[0]);
+    } else {
+      setFormaPagamentoSetup(
+        condicaoAbertura
+          ? FORMA_PAGAMENTO_SETUP_ABERTURA
+          : FORMAS_PAGAMENTO_SETUP_MENSAL[0]
+      );
+    }
+  }
+
+  function handleToggleAbertura(checked: boolean) {
+    if (checked && modalidade === "ANUAL") {
+      setModalidade("MENSAL");
+    }
+    setCondicaoAbertura(checked);
+    setSetupManual(false);
+    setMensalidadeManual(false);
+    setFormaPagamentoSetup(
+      checked
+        ? FORMA_PAGAMENTO_SETUP_ABERTURA
+        : FORMAS_PAGAMENTO_SETUP_MENSAL[0]
+    );
   }
 
   function handleRestoreOfficialPricing() {
     const auto = calcularPropostaFRdoc({
       quantidadeMedicos,
-      clinicaFundadora,
+      modalidade,
+      clinicaFundadora: condicaoAbertura,
     });
     setSetupManual(false);
     setMensalidadeManual(false);
-    setSetupInput(centsToReaisString(auto.setupFinalCents));
-    setMensalidadeInput(centsToReaisString(auto.mensalidadeFinalCents));
+    setSetupInput(
+      formatPriceInputForCalc(auto.setupFinalCents, auto.setupSobConsulta)
+    );
+    setMensalidadeInput(
+      formatPriceInputForCalc(
+        auto.mensalidadeFinalCents,
+        auto.mensalidadeSobConsulta
+      )
+    );
+    setFormaPagamentoSetup(
+      modalidade === "ANUAL"
+        ? FORMAS_PAGAMENTO_SETUP_ANUAL[0]
+        : condicaoAbertura
+          ? FORMA_PAGAMENTO_SETUP_ABERTURA
+          : FORMAS_PAGAMENTO_SETUP_MENSAL[0]
+    );
   }
 
   async function handleLookupCnpj() {
@@ -382,7 +521,9 @@ export function PropostaEditorClient({
       if (data.tradeName || data.legalName) {
         setClinicaNome(data.tradeName || data.legalName);
       }
-      if (data.email && !responsavelEmail.trim()) setResponsavelEmail(data.email);
+      if (data.email && !responsavelEmail.trim()) {
+        setResponsavelEmail(data.email);
+      }
       if (data.phone && !responsavelWhatsapp.trim()) {
         setResponsavelWhatsapp(data.phone);
       }
@@ -401,7 +542,7 @@ export function PropostaEditorClient({
     }
   }
 
-  async function handleSave(downloadPdfAfter = false) {
+  async function handleSave(pdfAction: "none" | "download" | "inline" = "none") {
     setError(null);
     if (clinicaNome.trim().length < 2) {
       setError("Informe o nome da clínica contratante.");
@@ -426,10 +567,17 @@ export function PropostaEditorClient({
         validadeDias,
         status,
         quantidadeMedicos: calc.quantidadeMedicos,
-        clinicaFundadora,
+        modalidade,
+        clinicaFundadora: modalidade === "MENSAL" && condicaoAbertura,
         setupFinal: calc.setupFinalCents,
         mensalidadeFinal: calc.mensalidadeFinalCents,
-        formaPagamentoSetup: formaPagamentoSetup.trim() || "PIX",
+        formaPagamentoSetup:
+          formaPagamentoSetup.trim() ||
+          (modalidade === "ANUAL"
+            ? FORMAS_PAGAMENTO_SETUP_ANUAL[0]
+            : condicaoAbertura
+              ? FORMA_PAGAMENTO_SETUP_ABERTURA
+              : FORMAS_PAGAMENTO_SETUP_MENSAL[0]),
         diaVencimento,
         servicosOpcionais: servicosOpcionaisSelecionados,
         observacoesComerciais: observacoesComerciais.trim() || null,
@@ -451,8 +599,18 @@ export function PropostaEditorClient({
       }
 
       const savedId = data.proposta?.id ?? initialProposta?.id;
-      if (downloadPdfAfter && savedId) {
-        window.open(`/api/propostas/${savedId}/pdf`, "_blank", "noopener,noreferrer");
+      if (pdfAction === "download" && savedId) {
+        window.open(
+          `/api/propostas/${savedId}/pdf`,
+          "_blank",
+          "noopener,noreferrer"
+        );
+      } else if (pdfAction === "inline" && savedId) {
+        window.open(
+          `/api/propostas/${savedId}/pdf?inline=1`,
+          "_blank",
+          "noopener,noreferrer"
+        );
       }
 
       router.push("/propostas");
@@ -471,7 +629,8 @@ export function PropostaEditorClient({
       responsavelNome: responsavelNome.trim() || "Doutor(a)",
       faixa: calc.faixa,
       quantidadeMedicos: calc.quantidadeMedicos,
-      clinicaFundadora,
+      modalidade,
+      clinicaFundadora: modalidade === "MENSAL" && condicaoAbertura,
       setupTabela: calc.setupTabelaCents,
       setupFinal: calc.setupFinalCents,
       mensalidadeFinal: calc.mensalidadeFinalCents,
@@ -526,23 +685,34 @@ export function PropostaEditorClient({
             <h1 className="text-lg font-semibold tracking-tight text-[#0F172A]">
               {isEditing
                 ? `Editar Proposta ${initialProposta?.numero}`
-                : "Nova Proposta Comercial — FRdoc 2.0"}
+                : "Nova Proposta Comercial — FRdoc"}
             </h1>
             <p className="text-xs text-[#64748B]">
-              Preenchimento automático pela carteira do HQ, tabela oficial e prévia em tempo real.
+              Tabela oficial de planos (Solo, Essencial, Pro, Prime e Enterprise), modalidades Mensal/Anual e garantia comercial de 15 dias.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {isEditing && initialProposta && (
-            <a
-              href={`/api/propostas/${initialProposta.id}/pdf`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5 text-[#059669]" />
-              Baixar PDF
-            </a>
+            <>
+              <a
+                href={`/api/propostas/${initialProposta.id}/pdf?inline=1`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+              >
+                <Printer className="h-3.5 w-3.5 text-[#64748B]" />
+                Visualizar / Imprimir
+              </a>
+              <a
+                href={`/api/propostas/${initialProposta.id}/pdf`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5 text-[#059669]" />
+                Baixar PDF
+              </a>
+            </>
           )}
 
           {isEditing && status === "ACEITA" && (
@@ -768,15 +938,15 @@ export function PropostaEditorClient({
             </div>
           </section>
 
-          {/* Card 2: Dimensionamento & Precificação Oficial FRdoc 2.0 */}
+          {/* Card 2: Dimensionamento, Tabela Oficial & Condições Comerciais */}
           <section className="rounded-xl border border-[#E2E8F0] bg-white p-5">
             <div className="flex flex-col gap-2 border-b border-[#E2E8F0] pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-sm font-semibold text-[#0F172A]">
-                  2. Dimensionamento & Condições Comerciais
+                  2. Plano, Modalidade & Condições Comerciais
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Secretárias, recepção e diretoria administrativa são sempre inclusas sem custo adicional.
+                  Todos os planos incluem ambiente próprio, PWA do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente.
                 </p>
               </div>
               {(calc.setupSobNegociacaoManual ||
@@ -784,7 +954,7 @@ export function PropostaEditorClient({
                 <button
                   type="button"
                   onClick={handleRestoreOfficialPricing}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-medium text-[#059669] transition hover:bg-emerald-50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-medium text-[#059669] transition hover:bg-emerald-50"
                 >
                   <RotateCcw className="h-3 w-3" />
                   Restaurar Tabela Oficial
@@ -792,14 +962,75 @@ export function PropostaEditorClient({
               )}
             </div>
 
-            {/* Controle de Médicos + Toggle Clínica Fundadora */}
+            {/* Grade interativa da Tabela Oficial de 5 Planos */}
+            <div className="mt-4">
+              <p className="mb-2 text-[11px] font-semibold tracking-wider text-[#64748B] uppercase">
+                Tabela Oficial de Planos FRdoc (clique para selecionar)
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5">
+                {TABELA_PLANOS_OFICIAL.map((plan) => {
+                  const selected = calc.planoCodigo === plan.codigo;
+                  return (
+                    <button
+                      key={plan.codigo}
+                      type="button"
+                      onClick={() => handleSelectPlanCard(plan)}
+                      className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${
+                        selected
+                          ? "border-[#059669] bg-emerald-50/70 ring-1 ring-emerald-500/20"
+                          : "border-[#E2E8F0] bg-[#F8FAFC] hover:border-slate-300 hover:bg-white"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-[#0F172A]">
+                            {plan.nome}
+                          </span>
+                          {selected && (
+                            <span className="h-2 w-2 rounded-full bg-[#059669]" />
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-[10px] text-[#64748B]">
+                          {plan.medicos}
+                        </p>
+                      </div>
+
+                      <div className="mt-2.5 space-y-0.5 border-t border-slate-200/80 pt-2">
+                        <p className="font-mono-num text-xs font-bold text-[#059669]">
+                          {plan.sobConsulta
+                            ? "Sob consulta"
+                            : formatBRL(plan.mensalidadeCents)}
+                          {!plan.sobConsulta && (
+                            <span className="font-sans text-[10px] font-normal text-[#64748B]">
+                              /mês
+                            </span>
+                          )}
+                        </p>
+                        <p className="font-mono-num text-[10px] text-[#334155]">
+                          Setup: {plan.setupLabel}
+                        </p>
+                        <p className="font-mono-num text-[10px] text-[#64748B]">
+                          Anual:{" "}
+                          {plan.sobConsulta
+                            ? "Sob consulta"
+                            : formatBRL(plan.anualCents)}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Controle de Médicos + Modalidade (Mensal vs Anual) */}
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {/* Médicos ativos */}
               <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
                 <label className="block text-xs font-semibold text-[#0F172A]">
                   Médicos com Agenda Ativa
                 </label>
                 <p className="mt-0.5 text-[11px] text-[#64748B]">
-                  Faixa automática:{" "}
+                  Plano automático:{" "}
                   <strong className="text-[#0F172A]">
                     {calc.resumoFormatado.faixaCompleta}
                   </strong>
@@ -843,100 +1074,189 @@ export function PropostaEditorClient({
                 </p>
               </div>
 
-              {/* Toggle Condição Clínica Fundadora */}
-              <div
-                className={`rounded-xl border p-3.5 transition ${
-                  clinicaFundadora
-                    ? "border-emerald-300 bg-emerald-50/70"
-                    : "border-[#E2E8F0] bg-[#F8FAFC]"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <Sparkles
-                        className={`h-3.5 w-3.5 ${
-                          clinicaFundadora ? "text-[#059669]" : "text-slate-400"
-                        }`}
-                      />
-                      <span className="text-xs font-semibold text-[#0F172A]">
-                        Condição Clínica Fundadora
+              {/* Seletor Modalidade Mensal vs Anual */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                <div className="flex items-center gap-1.5">
+                  <CalendarCheck2 className="h-3.5 w-3.5 text-[#059669]" />
+                  <span className="text-xs font-semibold text-[#0F172A]">
+                    Modalidade de Contratação
+                  </span>
+                </div>
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectModalidade("MENSAL")}
+                    className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                      modalidade === "MENSAL"
+                        ? "border-[#059669] bg-white ring-1 ring-emerald-500/20"
+                        : "border-[#E2E8F0] bg-white/60 hover:bg-white"
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-[#0F172A]">
+                      Mensal
+                    </p>
+                    <p className="mt-0.5 text-[10px] leading-snug text-[#64748B]">
+                      Setup até 3x + mensalidade cheia
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectModalidade("ANUAL")}
+                    className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                      modalidade === "ANUAL"
+                        ? "border-[#059669] bg-emerald-50/70 ring-1 ring-emerald-500/20"
+                        : "border-[#E2E8F0] bg-white/60 hover:bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-semibold text-[#0F172A]">
+                        Anual (12m)
+                      </p>
+                      <span className="rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-bold text-[#059669]">
+                        SETUP R$ 0
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-[#64748B]">
-                      Aplica <strong>50% OFF no Setup</strong> (de{" "}
-                      {calc.resumoFormatado.setupTabela} por{" "}
-                      {formatBRL(calc.setupComDescontoFundadoraCents)}), parcelável em até 3x com fidelidade de 12 meses.
+                    <p className="mt-0.5 text-[10px] leading-snug text-[#64748B]">
+                      Setup isento + 12x mensalidade cheia
                     </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    aria-label="Ativar condição Clínica Fundadora"
-                    checked={clinicaFundadora}
-                    onChange={(e) => handleToggleFundadora(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 cursor-pointer accent-[#059669]"
-                  />
+                  </button>
                 </div>
-                {clinicaFundadora && (
+                {modalidade === "ANUAL" && !calc.anualSobConsulta && (
                   <p className="mt-2 font-mono-num text-[11px] font-semibold text-[#059669]">
-                    Economia de {formatBRL(calc.descontoSetupCents)} · 3x de{" "}
-                    {calc.resumoFormatado.setupParcela3x}
+                    Total anual: {calc.resumoFormatado.valorAnualFinal} (12x{" "}
+                    {calc.resumoFormatado.mensalidadeFinal}) · Economia de{" "}
+                    {calc.resumoFormatado.setupTabela} no setup
                   </p>
                 )}
               </div>
             </div>
 
+            {/* Toggle Condição Especial: Abertura / Primeiras 5 Clínicas */}
+            <div
+              className={`mt-4 rounded-xl border p-3.5 transition ${
+                condicaoAbertura && modalidade === "MENSAL"
+                  ? "border-emerald-300 bg-emerald-50/70"
+                  : "border-[#E2E8F0] bg-[#F8FAFC]"
+              }`}
+            >
+              <label className="flex cursor-pointer items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Sparkles
+                      className={`h-3.5 w-3.5 ${
+                        condicaoAbertura && modalidade === "MENSAL"
+                          ? "text-[#059669]"
+                          : "text-slate-400"
+                      }`}
+                    />
+                    <span className="text-xs font-semibold text-[#0F172A]">
+                      {CONDICAO_ABERTURA_META.titulo}
+                    </span>
+                    <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#059669]">
+                      Setup R$ 0,00 no Mensal
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[#64748B]">
+                    Zera a taxa de implantação (<strong>Setup R$ 0,00</strong>)
+                    na modalidade Mensal em troca de{" "}
+                    <strong>depoimento e autorização de referência</strong>, sem
+                    conceder desconto na mensalidade.
+                    {modalidade === "ANUAL" &&
+                      " (No Plano Anual o setup já é isento pela fidelidade de 12 meses — marcar esta opção alterna para Mensal.)"}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="Ativar condição especial Abertura / Primeiras 5 Clínicas"
+                  checked={modalidade === "MENSAL" && condicaoAbertura}
+                  onChange={(e) => handleToggleAbertura(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#059669]"
+                />
+              </label>
+
+              {condicaoAbertura && modalidade === "MENSAL" && !isLegacyParcial && (
+                <p className="mt-2 font-mono-num text-[11px] font-semibold text-[#059669]">
+                  Setup isento (de {calc.resumoFormatado.setupTabela} por R$ 0,00) ·
+                  Mensalidade cheia mantida:{" "}
+                  {calc.resumoFormatado.mensalidadeFinal}
+                  {!calc.mensalidadeSobConsulta && "/mês"}
+                </p>
+              )}
+
+              {isLegacyParcial && initialProposta && (
+                <p className="mt-2 text-[11px] font-medium text-amber-800">
+                  Proposta legada preservada com setup salvo de{" "}
+                  <strong className="font-mono-num">
+                    {formatBRL(initialProposta.setupFinal)}
+                  </strong>{" "}
+                  (sobre {formatBRL(initialProposta.setupTabela)}). Clique em{" "}
+                  &ldquo;Restaurar Tabela Oficial&rdquo; caso queira atualizar
+                  para a nova condição de isenção integral do setup.
+                </p>
+              )}
+            </div>
+
+            {calc.isEnterprise && (
+              <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-[11px] text-sky-900">
+                <strong>Plano Enterprise (acima de 15 médicos):</strong> deixe
+                os campos abaixo em branco para exibir{" "}
+                <strong>&ldquo;Sob consulta&rdquo;</strong> ou informe valores
+                customizados negociados para esta clínica.
+              </div>
+            )}
+
             {/* Valores Negociados + Pagamento + Vencimento + Validade + Status */}
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
-                  <span>Setup — Pag. Único (R$)</span>
+                  <span>Implantação / Setup (R$)</span>
                   {calc.setupSobNegociacaoManual && (
                     <span className="text-[10px] font-semibold text-amber-700">
-                      Negociado
+                      Customizado
                     </span>
                   )}
                 </label>
                 <input
                   type="text"
                   value={setupInput}
+                  placeholder={calc.isEnterprise ? "Sob consulta" : "0,00"}
                   onChange={(e) => {
                     setSetupInput(e.target.value);
                     setSetupManual(true);
                   }}
-                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A] outline-none focus:border-[#059669]"
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
                 />
               </div>
 
               <div>
                 <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
-                  <span>Mensalidade Recorrente (R$)</span>
+                  <span>Mensalidade Cheia (R$)</span>
                   {calc.mensalidadeSobNegociacaoManual && (
                     <span className="text-[10px] font-semibold text-amber-700">
-                      Negociado
+                      Customizado
                     </span>
                   )}
                 </label>
                 <input
                   type="text"
                   value={mensalidadeInput}
+                  placeholder={calc.isEnterprise ? "Sob consulta" : "0,00"}
                   onChange={(e) => {
                     setMensalidadeInput(e.target.value);
                     setMensalidadeManual(true);
                   }}
-                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#059669] outline-none focus:border-[#059669]"
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#059669] placeholder-slate-400 outline-none focus:border-[#059669]"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-[#0F172A]">
-                  Forma Pagamento Setup
+                  Condição Pagamento Setup
                 </label>
                 <select
                   value={
-                    FORMAS_PAGAMENTO_SETUP.includes(
-                      formaPagamentoSetup as (typeof FORMAS_PAGAMENTO_SETUP)[number]
-                    )
+                    paymentOptionsForMode.includes(formaPagamentoSetup)
                       ? formaPagamentoSetup
                       : "__custom__"
                   }
@@ -945,16 +1265,16 @@ export function PropostaEditorClient({
                       setFormaPagamentoSetup(e.target.value);
                     }
                   }}
-                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669]"
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] outline-none focus:border-[#059669]"
                 >
-                  {FORMAS_PAGAMENTO_SETUP.map((opt) => (
+                  {paymentOptionsForMode.map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
                     </option>
                   ))}
-                  {!FORMAS_PAGAMENTO_SETUP.includes(
-                    formaPagamentoSetup as (typeof FORMAS_PAGAMENTO_SETUP)[number]
-                  ) && <option value="__custom__">{formaPagamentoSetup}</option>}
+                  {!paymentOptionsForMode.includes(formaPagamentoSetup) && (
+                    <option value="__custom__">{formaPagamentoSetup}</option>
+                  )}
                 </select>
               </div>
 
@@ -1026,6 +1346,20 @@ export function PropostaEditorClient({
                 </div>
               </div>
             </div>
+
+            {/* Faixa informativa de Garantia 15 dias + Escopo incluso */}
+            <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-[11px] text-indigo-950">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+              <div>
+                <p className="font-semibold">
+                  {GARANTIA_COMERCIAL_15_DIAS.titulo} inclusa automaticamente na
+                  proposta e no PDF
+                </p>
+                <p className="mt-0.5 text-indigo-900/80">
+                  {GARANTIA_COMERCIAL_15_DIAS.descricao}
+                </p>
+              </div>
+            </div>
           </section>
 
           {/* Card 3: Serviços Opcionais Sob Demanda */}
@@ -1035,7 +1369,7 @@ export function PropostaEditorClient({
                 3. Serviços Opcionais Sob Demanda
               </h2>
               <p className="text-xs text-[#64748B]">
-                Marque os serviços adicionais a incluir na proposta e ajuste os valores negociados. O Aplicativo Web Instalável (PWA) com o ícone e a identidade da clínica já está incluso em todos os planos.
+                Ambiente próprio (&lt;clinica&gt;.frdoc.com.br), PWA instalável do paciente, backup diário criptografado e suporte técnico já estão inclusos em todos os planos.
               </p>
             </div>
 
@@ -1144,7 +1478,7 @@ export function PropostaEditorClient({
               rows={3}
               value={observacoesComerciais}
               onChange={(e) => setObservacoesComerciais(e.target.value)}
-              placeholder="Ex.: Início do faturamento mensal previsto para 30 dias após o Go-Live; treinamento presencial/online agendado conforme disponibilidade da equipe."
+              placeholder="Ex.: Início do faturamento mensal previsto para 30 dias após o Go-Live; treinamento online agendado conforme disponibilidade da equipe."
               className="mt-3 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
             />
           </section>
@@ -1168,12 +1502,12 @@ export function PropostaEditorClient({
 
             {/* Cabeçalho Executivo Navy */}
             <div className="border-b border-slate-800 bg-[#0F172A] px-5 py-3.5 text-white">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="rounded bg-[#059669] px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase">
-                  Prévia FRdoc 2.0
+                  Prévia FRdoc
                 </span>
-                <span className="text-[10px] text-slate-300">
-                  Proposta Comercial
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  {modalidade === "ANUAL" ? "ANUAL · 12 MESES" : "MENSAL"}
                 </span>
               </div>
               <p className="mt-2 truncate text-sm font-semibold">
@@ -1188,9 +1522,12 @@ export function PropostaEditorClient({
             <div className="space-y-4 p-5 text-xs">
               <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
                 <div>
-                  <p className="text-[11px] text-[#64748B]">Plano / Faixa</p>
+                  <p className="text-[11px] text-[#64748B]">Plano Oficial</p>
                   <p className="mt-0.5 text-sm font-semibold text-[#0F172A]">
-                    Faixa {calc.faixaLabel}
+                    Plano {calc.faixaLabel}
+                  </p>
+                  <p className="text-[10px] text-[#64748B]">
+                    {calc.faixaRangeLabel}
                   </p>
                 </div>
                 <div className="text-right">
@@ -1201,56 +1538,136 @@ export function PropostaEditorClient({
                 </div>
               </div>
 
-              {/* Setup */}
+              {/* Implantação / Setup */}
               <div className="space-y-1">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[#64748B]">
-                    Implantação / Setup (Pagamento Único)
-                  </span>
+                  <span className="text-[#64748B]">Implantação (Setup)</span>
                   <span className="shrink-0 font-mono-num text-base font-bold text-[#0F172A]">
-                    {calc.resumoFormatado.setupFinal}
+                    {calc.setupSobConsulta
+                      ? "Sob consulta"
+                      : calc.setupFinalCents === 0
+                        ? "R$ 0,00 (Isento)"
+                        : calc.resumoFormatado.setupFinal}
                   </span>
                 </div>
-                {clinicaFundadora && (
+
+                {modalidade === "ANUAL" && calc.setupFinalCents === 0 && (
                   <p className="text-[11px] font-medium text-[#059669]">
-                    Clínica Fundadora: 50% OFF sobre{" "}
-                    <span className="line-through">
-                      {calc.resumoFormatado.setupTabela}
-                    </span>{" "}
-                    (3x de {calc.resumoFormatado.setupParcela3x})
+                    Setup isento no Plano Anual (12 meses)
+                    {calc.setupTabelaCents > 0 && (
+                      <>
+                        {" "}
+                        · de{" "}
+                        <span className="line-through">
+                          {calc.resumoFormatado.setupTabela}
+                        </span>
+                      </>
+                    )}
                   </p>
                 )}
-                <p className="text-[11px] text-[#64748B]">
-                  Pagamento: {formaPagamentoSetup}
-                </p>
+
+                {modalidade === "MENSAL" &&
+                  condicaoAbertura &&
+                  calc.setupFinalCents === 0 && (
+                    <p className="text-[11px] font-medium text-[#059669]">
+                      Abertura (Primeiras 5 Clínicas): setup zerado
+                      {calc.setupTabelaCents > 0 && (
+                        <>
+                          {" "}
+                          (de{" "}
+                          <span className="line-through">
+                            {calc.resumoFormatado.setupTabela}
+                          </span>
+                          )
+                        </>
+                      )}{" "}
+                      em troca de depoimento e autorização de referência
+                    </p>
+                  )}
+
+                {modalidade === "MENSAL" &&
+                  !condicaoAbertura &&
+                  !calc.setupSobConsulta &&
+                  calc.setupFinalCents > 0 && (
+                    <p className="text-[11px] text-[#64748B]">
+                      Parcelável em até 3x de{" "}
+                      <strong className="font-mono-num text-[#0F172A]">
+                        {calc.resumoFormatado.setupParcela3x}
+                      </strong>{" "}
+                      · {formaPagamentoSetup}
+                    </p>
+                  )}
               </div>
 
-              {/* Mensalidade & Valor Médio por Médico */}
+              {/* Mensalidade / Anual */}
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-medium text-emerald-900">
-                    Mensalidade (Tudo Incluso)
+                    {modalidade === "ANUAL"
+                      ? "Plano Anual (12x)"
+                      : "Mensalidade (Cheia)"}
                   </span>
                   <span className="shrink-0 font-mono-num text-lg font-bold text-[#059669]">
                     {calc.resumoFormatado.mensalidadeFinal}
-                    <span className="font-sans text-[11px] font-medium text-emerald-800">
-                      /mês
-                    </span>
+                    {!calc.mensalidadeSobConsulta && (
+                      <span className="font-sans text-[11px] font-medium text-emerald-800">
+                        /mês
+                      </span>
+                    )}
                   </span>
                 </div>
-                <div className="mt-2 flex items-center justify-between border-t border-emerald-200/70 pt-2 text-[11px]">
-                  <span className="text-emerald-900/80">
-                    Valor médio por médico
-                  </span>
-                  <span className="font-mono-num font-bold text-emerald-950">
-                    {calc.resumoFormatado.valorMedioPorMedico}/mês
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-emerald-900/75">
-                  Recorrente · Vencimento todo dia{" "}
-                  {String(diaVencimento).padStart(2, "0")} · Recepção & diretoria
-                  inclusas · 100% Web + PWA instalável
+
+                {!calc.mensalidadeSobConsulta && (
+                  <div className="mt-2 space-y-1 border-t border-emerald-200/70 pt-2 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-emerald-900/80">
+                        {modalidade === "ANUAL"
+                          ? "Total Anual (Setup isento)"
+                          : "Equivalente no Anual (Setup R$ 0)"}
+                      </span>
+                      <span className="font-mono-num font-bold text-emerald-950">
+                        {calc.resumoFormatado.valorAnualFinal}/ano
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-emerald-900/80">
+                        Média por médico ativo
+                      </span>
+                      <span className="font-mono-num font-semibold text-emerald-950">
+                        {calc.resumoFormatado.valorMedioPorMedico}/mês
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <p className="mt-1.5 text-[11px] text-emerald-900/75">
+                  Vencimento todo dia {String(diaVencimento).padStart(2, "0")} ·
+                  Sem taxas extras por paciente
                 </p>
+              </div>
+
+              {/* Garantia Comercial 15 dias */}
+              <div className="flex items-start gap-2 rounded-lg border border-indigo-200/80 bg-indigo-50/60 p-2.5 text-[11px] text-indigo-950">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                <span>
+                  <strong>Garantia de 15 dias:</strong> cancelamento com
+                  reembolso integral caso a clínica não se adapte.
+                </span>
+              </div>
+
+              {/* Escopo Incluso em Todos os Planos */}
+              <div className="space-y-1.5 border-t border-[#E2E8F0] pt-3">
+                <p className="text-[11px] font-semibold text-[#0F172A]">
+                  Incluso em todos os planos:
+                </p>
+                <ul className="space-y-1 text-[11px] text-[#64748B]">
+                  {ESCOPO_INCLUSO_TODOS_PLANOS.map((item) => (
+                    <li key={item.titulo} className="flex items-start gap-1.5">
+                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-[#059669]" />
+                      <span>{item.titulo}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               {/* Opcionais selecionados */}
@@ -1294,7 +1711,7 @@ export function PropostaEditorClient({
               <div className="space-y-2 border-t border-[#E2E8F0] pt-4">
                 <button
                   type="button"
-                  onClick={() => void handleSave(true)}
+                  onClick={() => void handleSave("download")}
                   disabled={saving}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
                 >
@@ -1303,12 +1720,26 @@ export function PropostaEditorClient({
                   ) : (
                     <Download className="h-3.5 w-3.5" />
                   )}
-                  {isEditing ? "Salvar e Baixar PDF" : "Gerar Proposta e Baixar PDF"}
+                  {isEditing
+                    ? "Salvar e Baixar PDF"
+                    : "Gerar Proposta e Baixar PDF"}
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => void handleSave(false)}
+                  onClick={() => void handleSave("inline")}
+                  disabled={saving}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60"
+                >
+                  <Printer className="h-3.5 w-3.5 text-[#64748B]" />
+                  {isEditing
+                    ? "Salvar e Visualizar / Imprimir"
+                    : "Gerar e Visualizar / Imprimir"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSave("none")}
                   disabled={saving}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60"
                 >

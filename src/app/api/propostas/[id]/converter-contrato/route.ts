@@ -3,10 +3,11 @@ import { requireApiSession } from "@/lib/auth-server";
 import { buildContractPayload, generateContractToken } from "@/lib/contract";
 import { addOneYearUTC, getTodaySaoPaulo, parseDateInputToUTC } from "@/lib/format";
 import { getOrCreateSettings } from "@/lib/hq-data";
+import { calculateOfficialPricing } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
 import {
   extractSetupInstallmentsFromForma,
-  mapFaixaToPlanTier,
+  inferModalidadeCobranca,
 } from "@/lib/proposta-pricing";
 
 export const dynamic = "force-dynamic";
@@ -49,12 +50,15 @@ export async function POST(
       );
     }
 
-    const planTier = mapFaixaToPlanTier(proposta.faixa);
-    const setupInstallments = extractSetupInstallmentsFromForma(
-      proposta.formaPagamentoSetup
-    );
+    const planTier = calculateOfficialPricing(proposta.quantidadeMedicos).tier;
+    const modalidade = inferModalidadeCobranca(proposta.formaPagamentoSetup);
+    const setupInstallments =
+      modalidade === "ANUAL" || proposta.setupFinal === 0
+        ? 1
+        : extractSetupInstallmentsFromForma(proposta.formaPagamentoSetup);
     const today = parseDateInputToUTC(getTodaySaoPaulo().ymd);
-    const fidelityMonths = settings.defaultFidelityMonths || 12;
+    const fidelityMonths =
+      modalidade === "ANUAL" ? 12 : settings.defaultFidelityMonths || 12;
 
     let clinic = proposta.clienteId
       ? await prisma.clinic.findUnique({ where: { id: proposta.clienteId } })

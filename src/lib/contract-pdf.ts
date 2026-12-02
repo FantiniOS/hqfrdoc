@@ -254,11 +254,11 @@ export async function generateContractPdfBytes(
           "Endereco de Acesso Dedicado",
           contract.clinicSubdomainSnapshot || "-",
         ],
-        ["Faixa / Porte Contratado", contract.planSnapshot],
+        ["Plano Contratado", contract.planSnapshot],
         [
-          "Clinica Fundadora",
+          "Condicao Especial (Abertura)",
           contract.isFounderSnapshot
-            ? "Sim (condicao especial aplicada)"
+            ? "Sim (isencao de setup — Primeiras 5 Clinicas)"
             : "Nao",
         ],
         ["Valor da Mensalidade", formatBRL(contract.monthlyFeeSnapshot)],

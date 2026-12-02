@@ -6,6 +6,10 @@ import { getTodaySaoPaulo, parseDateInputToUTC } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import {
   calcularPropostaFRdoc,
+  FORMA_PAGAMENTO_SETUP_ABERTURA,
+  FORMAS_PAGAMENTO_SETUP_ANUAL,
+  FORMAS_PAGAMENTO_SETUP_MENSAL,
+  inferModalidadeCobranca,
   normalizeServicosOpcionais,
 } from "@/lib/proposta-pricing";
 
@@ -44,10 +48,16 @@ const createPropostaSchema = z.object({
     .int()
     .min(1, "Informe pelo menos 1 médico ativo.")
     .max(500),
+  modalidade: z.enum(["MENSAL", "ANUAL"]).optional(),
   clinicaFundadora: z.boolean().default(false),
   setupFinal: z.coerce.number().int().min(0).optional().nullable(),
   mensalidadeFinal: z.coerce.number().int().min(0).optional().nullable(),
-  formaPagamentoSetup: z.string().trim().min(1).max(120).default("PIX"),
+  formaPagamentoSetup: z
+    .string()
+    .trim()
+    .min(1)
+    .max(120)
+    .default(FORMAS_PAGAMENTO_SETUP_MENSAL[0]),
   diaVencimento: z.coerce.number().int().min(1).max(28).default(10),
   servicosOpcionais: z.array(servicoOpcionalSchema).default([]),
   observacoesComerciais: z.string().trim().max(4000).optional().nullable(),
@@ -235,9 +245,23 @@ export async function POST(request: Request) {
     }
 
     const opcionaisLimpos = normalizeServicosOpcionais(data.servicosOpcionais);
+    const modalidade =
+      data.modalidade ?? inferModalidadeCobranca(data.formaPagamentoSetup);
+    const condicaoAbertura =
+      modalidade === "MENSAL" && Boolean(data.clinicaFundadora);
+    const formaPagamentoResolvida =
+      modalidade === "ANUAL"
+        ? inferModalidadeCobranca(data.formaPagamentoSetup) === "ANUAL"
+          ? data.formaPagamentoSetup
+          : FORMAS_PAGAMENTO_SETUP_ANUAL[0]
+        : condicaoAbertura
+          ? data.formaPagamentoSetup || FORMA_PAGAMENTO_SETUP_ABERTURA
+          : data.formaPagamentoSetup;
+
     const calc = calcularPropostaFRdoc({
       quantidadeMedicos: data.quantidadeMedicos,
-      clinicaFundadora: data.clinicaFundadora,
+      modalidade,
+      clinicaFundadora: condicaoAbertura,
       setupFinalOverrideCents:
         typeof data.setupFinal === "number" ? data.setupFinal : null,
       mensalidadeFinalOverrideCents:
@@ -272,7 +296,7 @@ export async function POST(request: Request) {
             setupFinal: calc.setupFinalCents,
             mensalidadeBase: calc.mensalidadeBaseCents,
             mensalidadeFinal: calc.mensalidadeFinalCents,
-            formaPagamentoSetup: data.formaPagamentoSetup,
+            formaPagamentoSetup: formaPagamentoResolvida,
             diaVencimento: data.diaVencimento,
             servicosOpcionais: opcionaisLimpos as unknown as Prisma.InputJsonValue,
             observacoesComerciais: data.observacoesComerciais?.trim() || null,

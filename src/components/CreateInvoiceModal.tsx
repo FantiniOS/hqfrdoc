@@ -48,7 +48,7 @@ export function CreateInvoiceModal({
   const [clinicId, setClinicId] = useState("");
   const [type, setType] = useState<InvoiceType>("SETUP");
   const [description, setDescription] = useState("Setup Inicial");
-  const [amountInput, setAmountInput] = useState("1800,00");
+  const [amountInput, setAmountInput] = useState("490,00");
   const [dueDate, setDueDate] = useState(getTodaySaoPaulo().ymd);
   const [installments, setInstallments] = useState<1 | 2 | 3>(1);
   const [saving, setSaving] = useState(false);
@@ -66,7 +66,7 @@ export function CreateInvoiceModal({
     setClinicId(first?.id ?? "");
     setType("SETUP");
     setDescription("Setup Inicial");
-    setAmountInput(first ? centsToReaisString(first.setupFeeCents) : "1800,00");
+    setAmountInput(first ? centsToReaisString(first.setupFeeCents) : "490,00");
     setInstallments(1);
 
     const today = getTodaySaoPaulo();

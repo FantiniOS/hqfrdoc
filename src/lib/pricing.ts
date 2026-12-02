@@ -8,93 +8,263 @@ import type {
 } from "@prisma/client";
 import { getDaysDiffFromToday } from "@/lib/format";
 
+export type OfficialPlanCode =
+  | "SOLO"
+  | "ESSENCIAL"
+  | "PRO"
+  | "PRIME"
+  | "ENTERPRISE";
+
+export interface OfficialPlanOption {
+  code: OfficialPlanCode;
+  dbTier: PlanTier;
+  label: string;
+  range: string;
+  minDoctors: number;
+  maxDoctors: number | null;
+  setupFeeCents: number;
+  monthlyFeeCents: number;
+  annualFeeCents: number;
+  isCustomPricing: boolean;
+}
+
+/**
+ * Tabela Oficial de Planos FRdoc:
+ * - Solo (1 médico ativo): Setup R$ 490 | Mensalidade R$ 490/mês | Anual (Setup isento) R$ 5.880/ano
+ * - Essencial (2 a 3 médicos ativos): Setup R$ 790 | Mensalidade R$ 890/mês | Anual (Setup isento) R$ 10.680/ano
+ * - Pro (4 a 7 médicos ativos): Setup R$ 1.190 | Mensalidade R$ 1.490/mês | Anual (Setup isento) R$ 17.880/ano
+ * - Prime (8 a 15 médicos ativos): Setup R$ 1.890 | Mensalidade R$ 2.690/mês | Anual (Setup isento) R$ 32.280/ano
+ * - Enterprise (Acima de 15 médicos ativos): Sob consulta (customizável)
+ */
+export const OFFICIAL_PLAN_OPTIONS: readonly OfficialPlanOption[] = [
+  {
+    code: "SOLO",
+    dbTier: "SMALL",
+    label: "Solo",
+    range: "1 médico ativo",
+    minDoctors: 1,
+    maxDoctors: 1,
+    setupFeeCents: 49_000,
+    monthlyFeeCents: 49_000,
+    annualFeeCents: 588_000,
+    isCustomPricing: false,
+  },
+  {
+    code: "ESSENCIAL",
+    dbTier: "SMALL",
+    label: "Essencial",
+    range: "2 a 3 médicos ativos",
+    minDoctors: 2,
+    maxDoctors: 3,
+    setupFeeCents: 79_000,
+    monthlyFeeCents: 89_000,
+    annualFeeCents: 1_068_000,
+    isCustomPricing: false,
+  },
+  {
+    code: "PRO",
+    dbTier: "MEDIUM",
+    label: "Pro",
+    range: "4 a 7 médicos ativos",
+    minDoctors: 4,
+    maxDoctors: 7,
+    setupFeeCents: 119_000,
+    monthlyFeeCents: 149_000,
+    annualFeeCents: 1_788_000,
+    isCustomPricing: false,
+  },
+  {
+    code: "PRIME",
+    dbTier: "LARGE",
+    label: "Prime",
+    range: "8 a 15 médicos ativos",
+    minDoctors: 8,
+    maxDoctors: 15,
+    setupFeeCents: 189_000,
+    monthlyFeeCents: 269_000,
+    annualFeeCents: 3_228_000,
+    isCustomPricing: false,
+  },
+  {
+    code: "ENTERPRISE",
+    dbTier: "ENTERPRISE",
+    label: "Enterprise",
+    range: "Acima de 15 médicos ativos",
+    minDoctors: 16,
+    maxDoctors: null,
+    setupFeeCents: 0,
+    monthlyFeeCents: 0,
+    annualFeeCents: 0,
+    isCustomPricing: true,
+  },
+] as const;
+
+export const OFFICIAL_PLAN_BY_CODE: Record<OfficialPlanCode, OfficialPlanOption> =
+  {
+    SOLO: OFFICIAL_PLAN_OPTIONS[0],
+    ESSENCIAL: OFFICIAL_PLAN_OPTIONS[1],
+    PRO: OFFICIAL_PLAN_OPTIONS[2],
+    PRIME: OFFICIAL_PLAN_OPTIONS[3],
+    ENTERPRISE: OFFICIAL_PLAN_OPTIONS[4],
+  };
+
 export interface PricingSuggestion {
+  planCode: OfficialPlanCode;
   tier: PlanTier;
   tierLabel: string;
   tierRangeLabel: string;
   setupFeeCents: number;
   monthlyFeeCents: number;
+  annualFeeCents: number;
+  isCustomPricing: boolean;
   maxDoctorsInTier: number | null;
   isAtTierCeiling: boolean;
   nextTierLabel: string | null;
   formulaSummary: string;
 }
 
-/**
- * Tabela Oficial de Precificação FRdoc 2.0:
- * - Pequena (1 a 2 médicos): Setup R$ 1.800 | Mensalidade R$ 790/mês
- * - Média (3 a 6 médicos): Setup R$ 3.200 | Mensalidade R$ 1.290/mês + R$ 190 por médico acima de 3
- * - Grande (7 a 15 médicos): Setup R$ 5.500 | Mensalidade R$ 2.690/mês + R$ 160 por médico acima de 7
- * - Enterprise (acima de 15 médicos): Setup R$ 7.500 | Mensalidade R$ 3.970/mês + R$ 140 por médico acima de 15
- */
-export function calculateOfficialPricing(activeDoctorsInput: number): PricingSuggestion {
-  const doctors = Math.max(1, Math.trunc(Number.isFinite(activeDoctorsInput) ? activeDoctorsInput : 1));
+export function calculateOfficialPricing(
+  activeDoctorsInput: number
+): PricingSuggestion {
+  const doctors = Math.max(
+    1,
+    Math.trunc(Number.isFinite(activeDoctorsInput) ? activeDoctorsInput : 1)
+  );
 
-  if (doctors <= 2) {
+  if (doctors === 1) {
     return {
+      planCode: "SOLO",
       tier: "SMALL",
-      tierLabel: "Pequena",
-      tierRangeLabel: "1 a 2 médicos",
-      setupFeeCents: 180_000,
-      monthlyFeeCents: 79_000,
-      maxDoctorsInTier: 2,
-      isAtTierCeiling: doctors === 2,
-      nextTierLabel: "Média",
-      formulaSummary: "Fixo R$ 790/mês (até 2 médicos)",
+      tierLabel: "Solo",
+      tierRangeLabel: "1 médico ativo",
+      setupFeeCents: 49_000,
+      monthlyFeeCents: 49_000,
+      annualFeeCents: 588_000,
+      isCustomPricing: false,
+      maxDoctorsInTier: 1,
+      isAtTierCeiling: false,
+      nextTierLabel: "Essencial",
+      formulaSummary: "Plano Solo: R$ 490,00/mês (1 médico ativo)",
     };
   }
 
-  if (doctors <= 6) {
-    const extra = doctors - 3;
-    const monthlyFeeCents = 129_000 + extra * 19_000;
+  if (doctors <= 3) {
     return {
+      planCode: "ESSENCIAL",
+      tier: "SMALL",
+      tierLabel: "Essencial",
+      tierRangeLabel: "2 a 3 médicos ativos",
+      setupFeeCents: 79_000,
+      monthlyFeeCents: 89_000,
+      annualFeeCents: 1_068_000,
+      isCustomPricing: false,
+      maxDoctorsInTier: 3,
+      isAtTierCeiling: doctors === 3,
+      nextTierLabel: "Pro",
+      formulaSummary: "Plano Essencial: R$ 890,00/mês (2 a 3 médicos ativos)",
+    };
+  }
+
+  if (doctors <= 7) {
+    return {
+      planCode: "PRO",
       tier: "MEDIUM",
-      tierLabel: "Média",
-      tierRangeLabel: "3 a 6 médicos",
-      setupFeeCents: 320_000,
-      monthlyFeeCents,
-      maxDoctorsInTier: 6,
-      isAtTierCeiling: doctors === 6,
-      nextTierLabel: "Grande",
-      formulaSummary:
-        extra > 0
-          ? `Base R$ 1.290 + ${extra} × R$ 190`
-          : "Base R$ 1.290/mês (3 médicos)",
+      tierLabel: "Pro",
+      tierRangeLabel: "4 a 7 médicos ativos",
+      setupFeeCents: 119_000,
+      monthlyFeeCents: 149_000,
+      annualFeeCents: 1_788_000,
+      isCustomPricing: false,
+      maxDoctorsInTier: 7,
+      isAtTierCeiling: doctors === 7,
+      nextTierLabel: "Prime",
+      formulaSummary: "Plano Pro: R$ 1.490,00/mês (4 a 7 médicos ativos)",
     };
   }
 
   if (doctors <= 15) {
-    const extra = doctors - 7;
-    const monthlyFeeCents = 269_000 + extra * 16_000;
     return {
+      planCode: "PRIME",
       tier: "LARGE",
-      tierLabel: "Grande",
-      tierRangeLabel: "7 a 15 médicos",
-      setupFeeCents: 550_000,
-      monthlyFeeCents,
+      tierLabel: "Prime",
+      tierRangeLabel: "8 a 15 médicos ativos",
+      setupFeeCents: 189_000,
+      monthlyFeeCents: 269_000,
+      annualFeeCents: 3_228_000,
+      isCustomPricing: false,
       maxDoctorsInTier: 15,
       isAtTierCeiling: doctors === 15,
       nextTierLabel: "Enterprise",
-      formulaSummary:
-        extra > 0
-          ? `Base R$ 2.690 + ${extra} × R$ 160`
-          : "Base R$ 2.690/mês (7 médicos)",
+      formulaSummary: "Plano Prime: R$ 2.690,00/mês (8 a 15 médicos ativos)",
     };
   }
 
-  const extra = doctors - 15;
-  const monthlyFeeCents = 397_000 + extra * 14_000;
   return {
+    planCode: "ENTERPRISE",
     tier: "ENTERPRISE",
     tierLabel: "Enterprise",
-    tierRangeLabel: "Acima de 15 médicos",
-    setupFeeCents: 750_000,
-    monthlyFeeCents,
+    tierRangeLabel: "Acima de 15 médicos ativos",
+    setupFeeCents: 0,
+    monthlyFeeCents: 0,
+    annualFeeCents: 0,
+    isCustomPricing: true,
     maxDoctorsInTier: null,
     isAtTierCeiling: false,
     nextTierLabel: null,
-    formulaSummary: `Base R$ 3.970 + ${extra} × R$ 140`,
+    formulaSummary: "Plano Enterprise: Sob consulta (acima de 15 médicos ativos)",
   };
+}
+
+/**
+ * Resolve o plano oficial (Solo, Essencial, Pro, Prime, Enterprise) a partir do enum
+ * salvo no banco (SMALL/MEDIUM/LARGE/ENTERPRISE ou nomes legados Pequena/Média/Grande)
+ * combinado com a quantidade de médicos ativos — garantindo 100% de retrocompatibilidade.
+ */
+export function resolveClinicPlanCode(
+  planTier: PlanTier | string | null | undefined,
+  activeDoctors?: number | null
+): OfficialPlanCode {
+  const normalized = String(planTier ?? "")
+    .trim()
+    .toUpperCase();
+  const docs =
+    typeof activeDoctors === "number" && Number.isFinite(activeDoctors)
+      ? Math.max(1, Math.trunc(activeDoctors))
+      : null;
+
+  if (normalized === "SOLO") return "SOLO";
+  if (normalized === "ESSENCIAL") return "ESSENCIAL";
+  if (normalized === "PRO") return "PRO";
+  if (normalized === "PRIME") return "PRIME";
+  if (normalized === "ENTERPRISE") return "ENTERPRISE";
+
+  if (normalized === "SMALL" || normalized === "PEQUENA") {
+    if (docs !== null && docs >= 2) return "ESSENCIAL";
+    return "SOLO";
+  }
+  if (
+    normalized === "MEDIUM" ||
+    normalized === "MEDIA" ||
+    normalized === "MÉDIA"
+  ) {
+    return "PRO";
+  }
+  if (normalized === "LARGE" || normalized === "GRANDE") {
+    return "PRIME";
+  }
+
+  if (docs !== null) {
+    return calculateOfficialPricing(docs).planCode;
+  }
+  return "SOLO";
+}
+
+export function getClinicPlanMeta(
+  planTier: PlanTier | string | null | undefined,
+  activeDoctors?: number | null
+): OfficialPlanOption {
+  const code = resolveClinicPlanCode(planTier, activeDoctors);
+  return OFFICIAL_PLAN_BY_CODE[code];
 }
 
 export interface TierCeilingAlert {
@@ -104,40 +274,65 @@ export interface TierCeilingAlert {
   nextTierLabel: string | null;
 }
 
-export function getTierCeilingAlert(planTier: PlanTier, activeDoctors: number): TierCeilingAlert {
-  if (planTier === "SMALL" && activeDoctors >= 2) {
+export function getTierCeilingAlert(
+  planTier: PlanTier | string | null | undefined,
+  activeDoctors: number
+): TierCeilingAlert {
+  const code = resolveClinicPlanCode(planTier, activeDoctors);
+
+  if (code === "SOLO") {
+    if (activeDoctors > 1) {
+      return {
+        show: true,
+        ratioLabel: `${activeDoctors}/1`,
+        message: `Acima do teto do plano Solo (${activeDoctors}/1) — revisar upgrade para Essencial`,
+        nextTierLabel: "Essencial",
+      };
+    }
     return {
-      show: true,
-      ratioLabel: `${activeDoctors}/2`,
-      message:
-        activeDoctors === 2
-          ? "Teto da faixa Pequena (2/2) — potencial upgrade para Média"
-          : `Acima do teto da faixa Pequena (${activeDoctors}/2) — revisar upgrade para Média`,
-      nextTierLabel: "Média",
+      show: false,
+      ratioLabel: "",
+      message: "",
+      nextTierLabel: null,
     };
   }
-  if (planTier === "MEDIUM" && activeDoctors >= 6) {
+
+  if (code === "ESSENCIAL" && activeDoctors >= 3) {
     return {
       show: true,
-      ratioLabel: `${activeDoctors}/6`,
+      ratioLabel: `${activeDoctors}/3`,
       message:
-        activeDoctors === 6
-          ? "Teto da faixa Média (6/6) — potencial upgrade para Grande"
-          : `Acima do teto da faixa Média (${activeDoctors}/6) — revisar upgrade para Grande`,
-      nextTierLabel: "Grande",
+        activeDoctors === 3
+          ? "Teto do plano Essencial (3/3) — potencial upgrade para Pro"
+          : `Acima do teto do plano Essencial (${activeDoctors}/3) — revisar upgrade para Pro`,
+      nextTierLabel: "Pro",
     };
   }
-  if (planTier === "LARGE" && activeDoctors >= 15) {
+
+  if (code === "PRO" && activeDoctors >= 7) {
+    return {
+      show: true,
+      ratioLabel: `${activeDoctors}/7`,
+      message:
+        activeDoctors === 7
+          ? "Teto do plano Pro (7/7) — potencial upgrade para Prime"
+          : `Acima do teto do plano Pro (${activeDoctors}/7) — revisar upgrade para Prime`,
+      nextTierLabel: "Prime",
+    };
+  }
+
+  if (code === "PRIME" && activeDoctors >= 15) {
     return {
       show: true,
       ratioLabel: `${activeDoctors}/15`,
       message:
         activeDoctors === 15
-          ? "Teto da faixa Grande (15/15) — potencial upgrade para Enterprise"
-          : `Acima do teto da faixa Grande (${activeDoctors}/15) — revisar upgrade para Enterprise`,
+          ? "Teto do plano Prime (15/15) — potencial upgrade para Enterprise"
+          : `Acima do teto do plano Prime (${activeDoctors}/15) — revisar upgrade para Enterprise`,
       nextTierLabel: "Enterprise",
     };
   }
+
   return {
     show: false,
     ratioLabel: "",
@@ -146,10 +341,17 @@ export function getTierCeilingAlert(planTier: PlanTier, activeDoctors: number): 
   };
 }
 
-export const PLAN_TIER_LABELS: Record<PlanTier, { label: string; range: string }> = {
-  SMALL: { label: "Pequena", range: "1–2 médicos" },
-  MEDIUM: { label: "Média", range: "3–6 médicos" },
-  LARGE: { label: "Grande", range: "7–15 médicos" },
+/**
+ * Fallback de labels por enum PlanTier do banco (mantido por compatibilidade).
+ * Prefira getClinicPlanMeta(planTier, activeDoctors) para distinguir Solo vs Essencial.
+ */
+export const PLAN_TIER_LABELS: Record<
+  PlanTier,
+  { label: string; range: string }
+> = {
+  SMALL: { label: "Solo / Essencial", range: "1–3 médicos" },
+  MEDIUM: { label: "Pro", range: "4–7 médicos" },
+  LARGE: { label: "Prime", range: "8–15 médicos" },
   ENTERPRISE: { label: "Enterprise", range: "16+ médicos" },
 };
 
@@ -206,7 +408,12 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   TRANSFER: "Transferência",
 };
 
-export type InvoiceDisplayStatus = "PAID" | "OPEN" | "DUE_SOON" | "OVERDUE" | "CANCELED";
+export type InvoiceDisplayStatus =
+  | "PAID"
+  | "OPEN"
+  | "DUE_SOON"
+  | "OVERDUE"
+  | "CANCELED";
 
 export function computeInvoiceDisplayStatus(
   status: InvoiceStatus,
@@ -245,7 +452,10 @@ export function computeInvoiceDisplayStatus(
     return {
       displayStatus: "OVERDUE",
       daysDiff,
-      label: overdueDays === 1 ? "Atrasado (1 dia)" : `Atrasado (${overdueDays} dias)`,
+      label:
+        overdueDays === 1
+          ? "Atrasado (1 dia)"
+          : `Atrasado (${overdueDays} dias)`,
       badgeClass: "bg-rose-50 text-rose-700 border-rose-200",
       dotClass: "bg-rose-500",
     };

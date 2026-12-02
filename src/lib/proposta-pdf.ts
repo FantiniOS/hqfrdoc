@@ -14,9 +14,13 @@ import { formatBRL, formatDateBR } from "@/lib/format";
 import {
   calcularPropostaFRdoc,
   computeValidadeDate,
-  getReferenciaMedicosTable,
+  CONDICAO_ABERTURA_META,
+  ESCOPO_INCLUSO_TODOS_PLANOS,
+  GARANTIA_COMERCIAL_15_DIAS,
+  inferModalidadeCobranca,
+  isLegacyFundadoraDescontoParcial,
   normalizeServicosOpcionais,
-  PROPOSTA_FAIXA_META,
+  resolvePlanoComercial,
   SERVICOS_OPCIONAIS_CATALOGO,
   TABELA_PLANOS_OFICIAL,
   type ServicoOpcionalItem,
@@ -56,10 +60,8 @@ const CONTENT_WIDTH = A4_WIDTH - MARGIN_X * 2;
 
 // Paleta Executiva FRdoc
 const C_NAVY = rgb(0.059, 0.09, 0.165); // #0F172A
-const C_NAVY_LIGHT = rgb(0.118, 0.161, 0.231); // #1E293B
 const C_SLATE_700 = rgb(0.204, 0.255, 0.333); // #334155
 const C_SLATE_500 = rgb(0.392, 0.455, 0.545); // #64748B
-const C_SLATE_400 = rgb(0.58, 0.639, 0.722); // #94A3B8
 const C_BORDER = rgb(0.886, 0.91, 0.941); // #E2E8F0
 const C_BG_SOFT = rgb(0.973, 0.98, 0.988); // #F8FAFC
 const C_WHITE = rgb(1, 1, 1);
@@ -135,11 +137,11 @@ export async function generatePropostaPdfBytes(
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(
-    sanitizeWinAnsi(`Proposta Comercial FRdoc 2.0 - ${proposta.clinicaNome}`)
+    sanitizeWinAnsi(`Proposta Comercial FRdoc - ${proposta.clinicaNome}`)
   );
   pdfDoc.setAuthor("Carlos Henrique Fantini — FRdoc");
   pdfDoc.setSubject(
-    sanitizeWinAnsi(`Proposta Comercial ${proposta.numero} — FRdoc 2.0`)
+    sanitizeWinAnsi(`Proposta Comercial ${proposta.numero} — FRdoc`)
   );
   pdfDoc.setProducer("FRdoc HQ Commercial Proposal Engine");
   pdfDoc.setCreator("FRdoc HQ");
@@ -160,29 +162,58 @@ export async function generatePropostaPdfBytes(
     logoImage = null;
   }
 
-  const opcionaisSelecionados: ServicoOpcionalItem[] = normalizeServicosOpcionais(
-    proposta.servicosOpcionais
-  );
+  const opcionaisSelecionados: ServicoOpcionalItem[] =
+    normalizeServicosOpcionais(proposta.servicosOpcionais);
   const opcionaisMap = new Map(opcionaisSelecionados.map((o) => [o.id, o]));
+
+  const modalidade = inferModalidadeCobranca(proposta.formaPagamentoSetup);
+  const plano = resolvePlanoComercial(
+    proposta.quantidadeMedicos,
+    proposta.faixa
+  );
+  const isEnterprise = plano.codigo === "ENTERPRISE";
 
   const calc = calcularPropostaFRdoc({
     quantidadeMedicos: proposta.quantidadeMedicos,
+    modalidade,
     clinicaFundadora: proposta.clinicaFundadora,
     setupFinalOverrideCents: proposta.setupFinal,
     mensalidadeFinalOverrideCents: proposta.mensalidadeFinal,
     servicosOpcionais: opcionaisSelecionados,
   });
 
+  const isLegacyParcial = isLegacyFundadoraDescontoParcial(
+    proposta.clinicaFundadora,
+    proposta.setupTabela,
+    proposta.setupFinal
+  );
+  const isCondicaoAbertura =
+    modalidade === "MENSAL" &&
+    proposta.clinicaFundadora &&
+    proposta.setupFinal === 0;
+  const isSetupAnualIsento =
+    modalidade === "ANUAL" && proposta.setupFinal === 0;
+
+  const setupTabelaRef =
+    proposta.setupTabela > 0 ? proposta.setupTabela : plano.setupCents;
+  const setupSobConsulta =
+    isEnterprise &&
+    !isSetupAnualIsento &&
+    !isCondicaoAbertura &&
+    proposta.setupFinal === 0;
+  const mensalidadeSobConsulta = isEnterprise && proposta.mensalidadeFinal === 0;
+  const valorAnualFinalCents = proposta.mensalidadeFinal * 12;
+  const setupParcela3xCents = Math.round(proposta.setupFinal / 3);
+
   const validadeDate = computeValidadeDate(
     proposta.dataEmissao,
     proposta.validadeDias
   );
   const validadeText = `${proposta.validadeDias} dias corridos — até ${formatDateBR(validadeDate)}`;
-  const faixaMeta = PROPOSTA_FAIXA_META[proposta.faixa];
   const medicosTexto =
     proposta.quantidadeMedicos === 1
-      ? "1 médico com agenda ativa"
-      : `${proposta.quantidadeMedicos} médicos com agenda ativa`;
+      ? "1 médico ativo"
+      : `${proposta.quantidadeMedicos} médicos ativos`;
 
   let page: PDFPage = pdfDoc.addPage([A4_WIDTH, A4_HEIGHT]);
   let y = A4_HEIGHT;
@@ -217,14 +248,14 @@ export async function generatePropostaPdfBytes(
         color: C_SLATE_500,
       });
     } else {
-      page.drawText("FRdoc 2.0", {
+      page.drawText("FRdoc", {
         x: MARGIN_X,
         y: A4_HEIGHT - 34,
         size: 9.5,
         font: fontBold,
         color: C_EMERALD,
       });
-      const brandW = fontBold.widthOfTextAtSize("FRdoc 2.0", 9.5);
+      const brandW = fontBold.widthOfTextAtSize("FRdoc", 9.5);
       page.drawText("  |  Proposta Comercial Executiva", {
         x: MARGIN_X + brandW,
         y: A4_HEIGHT - 34,
@@ -267,7 +298,6 @@ export async function generatePropostaPdfBytes(
     ensureSpace(needed);
     y -= 6;
 
-    // Pill numérico
     const pillW = 22;
     const pillH = 16;
     page.drawRectangle({
@@ -295,7 +325,6 @@ export async function generatePropostaPdfBytes(
       color: C_NAVY,
     });
 
-    // Linha fina esmeralda + cinza
     page.drawLine({
       start: { x: MARGIN_X, y: y - 18 },
       end: { x: MARGIN_X + 46, y: y - 18 },
@@ -329,7 +358,13 @@ export async function generatePropostaPdfBytes(
 
   const drawParagraph = (
     text: string,
-    opts?: { size?: number; color?: RGB; font?: PDFFont; leading?: number; spaceAfter?: number }
+    opts?: {
+      size?: number;
+      color?: RGB;
+      font?: PDFFont;
+      leading?: number;
+      spaceAfter?: number;
+    }
   ) => {
     const size = opts?.size ?? 9;
     const color = opts?.color ?? C_SLATE_700;
@@ -349,8 +384,6 @@ export async function generatePropostaPdfBytes(
   // =========================================================================
   // PÁGINA 1 — CAPA / CABEÇALHO EXECUTIVO + QUADRO DE IDENTIFICAÇÃO DO PROJETO
   // =========================================================================
-
-  // Faixa superior branca institucional com logo discreta FRdoc
   const brandBarH = 40;
   page.drawRectangle({
     x: 0,
@@ -387,7 +420,6 @@ export async function generatePropostaPdfBytes(
     });
   }
 
-  // Número da proposta discreto no canto direito da faixa branca
   const numBanner = sanitizeWinAnsi(proposta.numero);
   const numBannerW = fontBold.widthOfTextAtSize(numBanner, 9.2);
   page.drawRectangle({
@@ -417,7 +449,7 @@ export async function generatePropostaPdfBytes(
     color: C_EMERALD,
   });
 
-  // Hero Banner Azul-Marinho Escuro (#0F172A) logo abaixo da faixa institucional
+  // Hero Banner Azul-Marinho Escuro (#0F172A)
   const heroHeight = 96;
   const heroTop = A4_HEIGHT - brandBarH;
   page.drawRectangle({
@@ -427,8 +459,6 @@ export async function generatePropostaPdfBytes(
     height: heroHeight,
     color: C_NAVY,
   });
-
-  // Acento lateral discreto em ciano na direita do banner
   page.drawRectangle({
     x: A4_WIDTH - 5,
     y: heroTop - heroHeight,
@@ -437,8 +467,7 @@ export async function generatePropostaPdfBytes(
     color: C_CYAN,
   });
 
-  // Título Principal
-  page.drawText("PROPOSTA COMERCIAL — FRdoc 2.0", {
+  page.drawText("PROPOSTA COMERCIAL — FRdoc", {
     x: MARGIN_X,
     y: heroTop - 34,
     size: 19.5,
@@ -448,12 +477,12 @@ export async function generatePropostaPdfBytes(
 
   page.drawText(
     sanitizeWinAnsi(
-      "Ecossistema Clínico 100% Web: Painel Exclusivo + Aplicativo Web Instalável (PWA) para Pacientes"
+      "Ambiente Próprio (<clinica>.frdoc.com.br) + PWA Instalável do Paciente + Backup Diário Criptografado"
     ),
     {
       x: MARGIN_X,
       y: heroTop - 54,
-      size: 9.3,
+      size: 9.1,
       font: fontRegular,
       color: rgb(0.796, 0.835, 0.882),
     }
@@ -506,7 +535,6 @@ export async function generatePropostaPdfBytes(
     ["Contato Comercial", "contato@frdoc.com.br  |  frdoc.com.br"],
   ];
 
-  // Cabeçalho do Quadro de Identificação
   const idHeaderH = 22;
   page.drawRectangle({
     x: MARGIN_X,
@@ -590,7 +618,44 @@ export async function generatePropostaPdfBytes(
   // Strip de 4 KPIs Executivos da Proposta
   const kpiGap = 8;
   const kpiW = (CONTENT_WIDTH - kpiGap * 3) / 4;
-  const kpiH = 54;
+  const kpiH = 56;
+
+  const setupKpiValue = setupSobConsulta
+    ? "Sob consulta"
+    : proposta.setupFinal === 0
+      ? "R$ 0,00 (Isento)"
+      : formatBRL(proposta.setupFinal);
+
+  const setupKpiSub = isSetupAnualIsento
+    ? "Plano Anual (12 meses)"
+    : isCondicaoAbertura
+      ? "Abertura · Primeiras 5"
+      : isLegacyParcial
+        ? `Cond. especial (${proposta.formaPagamentoSetup})`
+        : setupSobConsulta
+          ? "Escopo personalizado"
+          : `Parcelável em até 3x`;
+
+  const mensalKpiValue = mensalidadeSobConsulta
+    ? "Sob consulta"
+    : `${formatBRL(proposta.mensalidadeFinal)}/mês`;
+
+  const mensalKpiSub = mensalidadeSobConsulta
+    ? "Proposta sob medida"
+    : modalidade === "ANUAL"
+      ? `Anual: ${formatBRL(valorAnualFinalCents)} (12x)`
+      : `Mensal · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")}`;
+
+  const quartoKpiLabel = mensalidadeSobConsulta
+    ? "GARANTIA COMERCIAL"
+    : "MÉDIA POR MÉDICO";
+  const quartoKpiValue = mensalidadeSobConsulta
+    ? "15 dias (100%)"
+    : `${formatBRL(calc.valorMedioPorMedicoCents)}/mês`;
+  const quartoKpiSub = mensalidadeSobConsulta
+    ? "Reembolso integral se não adaptar"
+    : "Garantia 15 dias · 0 taxa/paciente";
+
   const kpiCards: Array<{
     label: string;
     value: string;
@@ -600,31 +665,32 @@ export async function generatePropostaPdfBytes(
   }> = [
     {
       label: "PLANO SELECIONADO",
-      value: `Faixa ${faixaMeta.label}`,
-      sub: medicosTexto,
+      value: `Plano ${plano.nome}`,
+      sub: `${medicosTexto} · ${modalidade === "ANUAL" ? "Anual" : "Mensal"}`,
       accent: C_NAVY,
       bg: C_BG_SOFT,
     },
     {
-      label: "SETUP (PAGAMENTO ÚNICO)",
-      value: formatBRL(proposta.setupFinal),
-      sub: proposta.clinicaFundadora
-        ? `Fundadora -50% (${proposta.formaPagamentoSetup})`
-        : proposta.formaPagamentoSetup,
+      label: "IMPLANTAÇÃO (SETUP)",
+      value: setupKpiValue,
+      sub: setupKpiSub,
       accent: C_EMERALD,
       bg: C_EMERALD_BG,
     },
     {
-      label: "MENSALIDADE (TUDO INCLUSO)",
-      value: `${formatBRL(proposta.mensalidadeFinal)}/mês`,
-      sub: `Recorrente · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")}`,
+      label:
+        modalidade === "ANUAL"
+          ? "PLANO ANUAL (12 MESES)"
+          : "MENSALIDADE (CHEIA)",
+      value: mensalKpiValue,
+      sub: mensalKpiSub,
       accent: C_CYAN,
       bg: C_CYAN_BG,
     },
     {
-      label: "MÉDIA POR MÉDICO",
-      value: `${formatBRL(calc.valorMedioPorMedicoCents)}/mês`,
-      sub: "Recepção & diretoria inclusas",
+      label: quartoKpiLabel,
+      value: quartoKpiValue,
+      sub: quartoKpiSub,
       accent: C_INDIGO,
       bg: C_INDIGO_BG,
     },
@@ -651,22 +717,22 @@ export async function generatePropostaPdfBytes(
     page.drawText(sanitizeWinAnsi(card.label), {
       x: cx + 8,
       y: y - 14,
-      size: 6.8,
+      size: 6.6,
       font: fontBold,
       color: C_SLATE_500,
     });
     page.drawText(sanitizeWinAnsi(card.value), {
       x: cx + 8,
       y: y - 31,
-      size: 11,
+      size: 10.4,
       font: fontBold,
       color: C_NAVY,
     });
-    const subTrunc = sanitizeWinAnsi(card.sub).slice(0, 30);
+    const subTrunc = sanitizeWinAnsi(card.sub).slice(0, 32);
     page.drawText(subTrunc, {
       x: cx + 8,
-      y: y - 45,
-      size: 6.8,
+      y: y - 46,
+      size: 6.7,
       font: fontRegular,
       color: C_SLATE_700,
     });
@@ -684,29 +750,28 @@ export async function generatePropostaPdfBytes(
   );
 
   drawParagraph(
-    "A maioria das clínicas opera com sistemas genéricos em servidores compartilhados, onde o prontuário funciona apenas como arquivo estático e o paciente desaparece entre uma consulta e outra. O FRdoc 2.0 foi desenhado para inverter essa lógica: entregamos um ecossistema 100% Web em infraestrutura dedicada exclusivamente à sua clínica, conectado em tempo real ao Aplicativo Web Instalável (PWA) do paciente compatível com Android e iPhone — com acesso direto pelo link da clínica usando CPF e data de nascimento, transformando acompanhamento contínuo em fidelização, previsibilidade de agenda e renovação de pacotes."
+    "A maioria das clínicas opera com sistemas genéricos em servidores compartilhados, onde o prontuário funciona apenas como arquivo estático e o paciente desaparece entre uma consulta e outra. O FRdoc foi desenhado para inverter essa lógica: entregamos um ambiente próprio exclusivo (<clinica>.frdoc.com.br) com infraestrutura isolada, conectado em tempo real ao PWA instalável do paciente compatível com Android e iPhone — com acesso direto usando CPF e data de nascimento, backup diário criptografado, suporte técnico e zero taxas extras por paciente."
   );
 
-  // Os 4 Pilares em Grade 2x2
   const pilares: Array<{ title: string; desc: string; accent: RGB }> = [
     {
-      title: "1. Soberania de Dados & Sigilo Médico (LGPD / CFM)",
-      desc: "Banco de dados e instância dedicados por clínica (Single-Tenant), trilha de auditoria imutável de acessos e exportação integral garantida sem aprisionamento.",
+      title: "1. Ambiente Próprio & Soberania de Dados (LGPD / CFM)",
+      desc: "Endereço dedicado (<clinica>.frdoc.com.br), banco de dados isolado por clínica (Single-Tenant), backup diário criptografado e trilha de auditoria imutável.",
       accent: C_NAVY,
     },
     {
-      title: "2. Experiência Premium para o Paciente",
+      title: "2. Experiência Premium com PWA Instalável",
       desc: "Aplicativo Web Instalável (PWA) compatível com Android e iPhone: acesso direto com CPF e data de nascimento e ícone da clínica fixado na tela inicial.",
       accent: C_EMERALD,
     },
     {
-      title: "3. Aumento Direto de Retenção e Renovações",
-      desc: "Gestão de programas e pacotes com semáforo visual, telemetria de adesão em tempo real e laudos comparativos que comprovam a evolução clínica a cada retorno.",
+      title: "3. Retenção, Renovações e Sem Taxas por Paciente",
+      desc: "Base ilimitada de pacientes sem taxas extras por paciente, gestão de programas com semáforo visual, telemetria de adesão e laudos comparativos.",
       accent: C_CYAN,
     },
     {
-      title: "4. Implantação Turnkey (Chave na Mão)",
-      desc: "Nossa equipe cuida do provisionamento, identidade visual, importação guiada padrão iClinic, treinamento prático por perfil e material de ativação para pacientes.",
+      title: "4. Implantação Turnkey + Garantia de 15 Dias",
+      desc: "Nossa equipe cuida do provisionamento, identidade visual, treinamento por perfil e suporte técnico incluso — respaldados pela garantia comercial de 15 dias.",
       accent: C_INDIGO,
     },
   ];
@@ -748,7 +813,7 @@ export async function generatePropostaPdfBytes(
       page.drawText(sanitizeWinAnsi(p.title), {
         x: px + 11,
         y: y - 16,
-        size: 8.6,
+        size: 8.4,
         font: fontBold,
         color: C_NAVY,
       });
@@ -767,16 +832,63 @@ export async function generatePropostaPdfBytes(
   }
 
   // =========================================================================
-  // SEÇÃO 2 — O QUE ESTÁ INCLUSO NO ECOSSISTEMA FRdoc 2.0
+  // SEÇÃO 2 — ESCOPO INCLUSO EM TODOS OS PLANOS + ECOSSISTEMA FRdoc
   // =========================================================================
   addPage();
   drawSectionHeading(
     "02",
-    "O Que Está Incluso no Ecossistema FRdoc 2.0",
-    "Plataforma completa pronta para uso clínico diário, engajamento de pacientes e governança técnica em mensalidade unificada (tudo incluso)."
+    "O Que Está Incluso em Todos os Planos FRdoc",
+    "Ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente."
   );
 
-  // Sub-bloco A: Painel Web da Clínica
+  // Quadro Destaque: Escopo Garantido em Todos os Planos
+  const scopeRowH = 15.5;
+  const scopeBoxH = 26 + ESCOPO_INCLUSO_TODOS_PLANOS.length * scopeRowH + 8;
+  ensureSpace(scopeBoxH + 10);
+
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - scopeBoxH,
+    width: CONTENT_WIDTH,
+    height: scopeBoxH,
+    color: C_EMERALD_BG,
+    borderColor: C_EMERALD,
+    borderWidth: 1,
+  });
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - scopeBoxH,
+    width: 4,
+    height: scopeBoxH,
+    color: C_EMERALD,
+  });
+
+  page.drawText("ESCOPO INCLUSO EM TODOS OS PLANOS (SEM COBRANÇAS ADICIONAIS)", {
+    x: MARGIN_X + 13,
+    y: y - 15,
+    size: 8.6,
+    font: fontBold,
+    color: C_EMERALD_DARK,
+  });
+
+  let sy = y - 30;
+  for (const item of ESCOPO_INCLUSO_TODOS_PLANOS) {
+    const bulletTxt = sanitizeWinAnsi(`• ${item.titulo}: ${item.resumo}`);
+    const truncated =
+      fontRegular.widthOfTextAtSize(bulletTxt, 7.8) <= CONTENT_WIDTH - 24
+        ? bulletTxt
+        : `${bulletTxt.slice(0, 108)}...`;
+    page.drawText(truncated, {
+      x: MARGIN_X + 13,
+      y: sy,
+      size: 7.8,
+      font: fontRegular,
+      color: C_NAVY,
+    });
+    sy -= scopeRowH;
+  }
+  y -= scopeBoxH + 12;
+
   const drawSubBlockHeader = (tag: string, title: string, accent: RGB) => {
     ensureSpace(34);
     const barH = 20;
@@ -816,57 +928,46 @@ export async function generatePropostaPdfBytes(
 
   drawSubBlockHeader(
     "A",
-    "Painel Web da Clínica (Ambiente Exclusivo)",
+    "Painel Web da Clínica (Ambiente Próprio <clinica>.frdoc.com.br)",
     C_NAVY
   );
 
-  const webFeatures: Array<{ title: string; desc: string; highlight?: boolean }> = [
-    {
-      title: "Prontuário Clínico com Telemetria em Tempo Real",
-      desc: "Evolução estruturada, prescrições digitais, anamnese e visualização instantânea da adesão, peso, medidas e rotina registradas pelo paciente no aplicativo.",
-    },
-    {
-      title: "Mapa Glicêmico & Protocolo de Insulina",
-      desc: "Acompanhamento de glicemias capilares/sensores por horário, alertas de hipo/hiperglicemia e ajuste claro de esquemas basais e bolus.",
-    },
-    {
-      title: "Biblioteca e Prescrição de Dietas (1.437 alimentos oficiais)",
-      desc: "Montagem rápida de planos alimentares com base oficial de 1.437 alimentos, substituições inteligentes e entrega imediata no aplicativo do paciente.",
-    },
-    {
-      title: "Gestão de Programas e Pacotes de Consultas (Semáforo Visual)",
-      desc: "Controle automático de sessões realizadas, saldo restante, vencimento de ciclos e alertas visuais para renovação proativa pela recepção.",
-    },
-    {
-      title: "Agenda Inteligente Multi-Especialidade",
-      desc: "Grades individuais por médico, confirmações, histórico de comparecimento, encaixes e visão consolidada para recepção e coordenação.",
-    },
-    {
-      title: "Gestão de Equipe e Perfis de Acesso (RBAC)",
-      desc: "Permissões granulares por perfil (Médico, Recepção/Secretária, Equipe Multidisciplinar e Diretoria), protegendo o sigilo clínico em cada tela.",
-    },
-    {
-      title: "Exames Laboratoriais Inteligentes & Laudos Comparativos",
-      desc: "+125 exames catalogados e 7 laudos estruturados com cálculo automático de HOMA-IR, HOMA-Beta, Não-HDL e razão TG/HDL; digitação ultrarrápida sem mouse, placar evolutivo, gráfico histórico em 1 clique e geração de PDF comparativo profissional.",
-      highlight: true,
-    },
-    {
-      title: "Exportação Completa de Dados & Portabilidade (LGPD)",
-      desc: "Exportação estruturada e sob demanda da base de pacientes, prontuários e históricos, assegurando 100% de autonomia e conformidade legal.",
-    },
-    {
-      title: "Importador Oficial Padrão iClinic (3 passos guiados)",
-      desc: "Assistente nativo para migrar pacientes e cadastros do padrão iClinic em 3 etapas guiadas com pré-validação, acelerando a virada de chave.",
-    },
-    {
-      title: "Auditoria de Acessos Imutável (LGPD & CFM)",
-      desc: "Registro cronológico inalterável de quem acessou, alterou ou exportou cada prontuário (usuário, data/hora e ação), elevando a blindagem jurídica da clínica.",
-    },
-  ];
+  const webFeatures: Array<{ title: string; desc: string; highlight?: boolean }> =
+    [
+      {
+        title: "Prontuário Clínico com Telemetria em Tempo Real",
+        desc: "Evolução estruturada, prescrições digitais, anamnese e visualização instantânea da adesão, peso, medidas e rotina registradas pelo paciente no PWA.",
+      },
+      {
+        title: "Mapa Glicêmico & Protocolo de Insulina",
+        desc: "Acompanhamento de glicemias capilares/sensores por horário, alertas de hipo/hiperglicemia e ajuste claro de esquemas basais e bolus.",
+      },
+      {
+        title: "Biblioteca e Prescrição de Dietas (1.437 alimentos oficiais)",
+        desc: "Montagem rápida de planos alimentares com base oficial de 1.437 alimentos, substituições inteligentes e entrega imediata no aplicativo do paciente.",
+      },
+      {
+        title: "Gestão de Programas e Pacotes de Consultas (Semáforo Visual)",
+        desc: "Controle automático de sessões realizadas, saldo restante, vencimento de ciclos e alertas visuais para renovação proativa pela recepção.",
+      },
+      {
+        title: "Agenda Inteligente Multi-Especialidade & Perfis RBAC",
+        desc: "Grades individuais por médico, confirmações e permissões granulares por perfil (Médico, Recepção/Secretária, Equipe e Diretoria — sem custo extra).",
+      },
+      {
+        title: "Exames Laboratoriais Inteligentes & Laudos Comparativos",
+        desc: "+125 exames catalogados e 7 laudos estruturados com cálculo automático de HOMA-IR, HOMA-Beta, Não-HDL e razão TG/HDL; digitação ultrarrápida sem mouse, placar evolutivo, gráfico histórico em 1 clique e geração de PDF comparativo profissional.",
+        highlight: true,
+      },
+      {
+        title: "Importador Padrão iClinic, Portabilidade & Auditoria (LGPD / CFM)",
+        desc: "Assistente guiado de migração em 3 passos, exportação integral sob demanda e trilha de auditoria imutável de acessos.",
+      },
+    ];
 
   for (const feat of webFeatures) {
-    const descLines = wrapLines(feat.desc, fontRegular, 8.2, CONTENT_WIDTH - 24);
-    const boxH = descLines.length * 11 + 22;
+    const descLines = wrapLines(feat.desc, fontRegular, 8.1, CONTENT_WIDTH - 24);
+    const boxH = descLines.length * 10.8 + 20;
     ensureSpace(boxH + 4);
 
     if (feat.highlight) {
@@ -898,13 +999,13 @@ export async function generatePropostaPdfBytes(
     page.drawText(sanitizeWinAnsi(feat.title), {
       x: MARGIN_X + 16,
       y: y - 12,
-      size: 8.8,
+      size: 8.7,
       font: fontBold,
       color: feat.highlight ? C_EMERALD_DARK : C_NAVY,
     });
 
     if (feat.highlight) {
-      const tagTxt = "DIFERENCIAL FRdoc 2.0";
+      const tagTxt = "DIFERENCIAL FRdoc";
       const tagW = fontBold.widthOfTextAtSize(tagTxt, 6.8) + 10;
       page.drawRectangle({
         x: A4_WIDTH - MARGIN_X - tagW - 8,
@@ -925,8 +1026,8 @@ export async function generatePropostaPdfBytes(
     descLines.forEach((dl, idx) => {
       page.drawText(dl, {
         x: MARGIN_X + 16,
-        y: y - 24 - idx * 11,
-        size: 8.2,
+        y: y - 23.5 - idx * 10.8,
+        size: 8.1,
         font: fontRegular,
         color: C_SLATE_700,
       });
@@ -935,105 +1036,93 @@ export async function generatePropostaPdfBytes(
     y -= boxH + (feat.highlight ? 6 : 2);
   }
 
-  y -= 6;
+  y -= 4;
 
-  // Sub-bloco B: Aplicativo Web Instalável (PWA) para Pacientes
+  // Sub-bloco B: PWA Instalável do Paciente
   drawSubBlockHeader(
     "B",
-    "Aplicativo Web Instalável (PWA) para Pacientes (Android e iPhone)",
+    "PWA Instalável do Paciente (Android e iPhone — Sem Taxas Extras por Paciente)",
     C_EMERALD
   );
 
   const appItems: Array<[string, string]> = [
     [
       "Acesso direto: CPF e data de nascimento",
-      "Entrada direta pelo link exclusivo da clínica usando apenas CPF e data de nascimento — sem senhas complexas, facilitando a adesão desde o primeiro acesso.",
+      "Entrada direta pelo link exclusivo da clínica usando apenas CPF e data de nascimento — sem senhas complexas e sem cobrança por paciente ativo.",
     ],
     [
       "Instalável na tela inicial com sua marca",
-      "Instalação imediata na tela inicial do celular no primeiro acesso (Android e iPhone), com o ícone e a identidade da clínica, abrindo em tela cheia, leve e sempre atualizado.",
-    ],
-    [
-      "Rotina clínica e canal direto no bolso",
-      "Acesso imediato a prescrições, dietas, registros de glicemia, metas, laudos comparativos e contato ágil com a recepção para retornos e continuidade do tratamento.",
-    ],
-    [
-      "100% Web, sem depender de lojas",
-      "Compatível com Android e iPhone sem depender de lojas ou contas de desenvolvedor: atualizações automáticas para todos os pacientes e zero burocracia técnica.",
+      "Instalação imediata na tela inicial do celular (Android e iPhone), com o ícone e a identidade da clínica, abrindo em tela cheia e sempre atualizado.",
     ],
   ];
 
   const appColW = (CONTENT_WIDTH - 10) / 2;
-  for (let r = 0; r < 2; r++) {
-    const rowItems = [appItems[r * 2], appItems[r * 2 + 1]];
-    const wrappedDescs = rowItems.map(([, d]) =>
-      wrapLines(d, fontRegular, 7.9, appColW - 18)
-    );
-    const maxDescLines = Math.max(...wrappedDescs.map((l) => l.length));
-    const appCardH = Math.max(54, 28 + maxDescLines * 10 + 6);
+  const wrappedAppDescs = appItems.map(([, d]) =>
+    wrapLines(d, fontRegular, 7.9, appColW - 18)
+  );
+  const appCardH = Math.max(
+    52,
+    26 + Math.max(...wrappedAppDescs.map((l) => l.length)) * 10 + 6
+  );
 
-    ensureSpace(appCardH + 8);
-    for (let c = 0; c < 2; c++) {
-      const [t] = rowItems[c];
-      const lines = wrappedDescs[c];
-      const ax = MARGIN_X + c * (appColW + 10);
-      page.drawRectangle({
-        x: ax,
-        y: y - appCardH,
-        width: appColW,
-        height: appCardH,
-        color: C_WHITE,
-        borderColor: C_BORDER,
-        borderWidth: 0.7,
-      });
-      page.drawText(sanitizeWinAnsi(t), {
+  ensureSpace(appCardH + 10);
+  appItems.forEach(([t], c) => {
+    const lines = wrappedAppDescs[c];
+    const ax = MARGIN_X + c * (appColW + 10);
+    page.drawRectangle({
+      x: ax,
+      y: y - appCardH,
+      width: appColW,
+      height: appCardH,
+      color: C_WHITE,
+      borderColor: C_BORDER,
+      borderWidth: 0.7,
+    });
+    page.drawText(sanitizeWinAnsi(t), {
+      x: ax + 10,
+      y: y - 14,
+      size: 8.4,
+      font: fontBold,
+      color: C_EMERALD_DARK,
+    });
+    lines.forEach((ln, idx) => {
+      page.drawText(ln, {
         x: ax + 10,
-        y: y - 14,
-        size: 8.5,
-        font: fontBold,
-        color: C_EMERALD_DARK,
+        y: y - 26 - idx * 10,
+        size: 7.9,
+        font: fontRegular,
+        color: C_SLATE_700,
       });
-      lines.forEach((ln, idx) => {
-        page.drawText(ln, {
-          x: ax + 10,
-          y: y - 26 - idx * 10,
-          size: 7.9,
-          font: fontRegular,
-          color: C_SLATE_700,
-        });
-      });
-    }
-    y -= appCardH + 8;
-  }
+    });
+  });
+  y -= appCardH + 10;
 
-  y -= 4;
-
-  // Sub-bloco C: Infraestrutura Dedicada Gerenciada
+  // Sub-bloco C: Infraestrutura Dedicada, Backup Diário Criptografado e Suporte Técnico
   drawSubBlockHeader(
     "C",
-    "Infraestrutura Dedicada Gerenciada (Cobrança Mensal Unificada)",
+    "Ambiente Próprio, Backup Diário Criptografado e Suporte Técnico",
     C_CYAN
   );
 
   const infraItems: Array<[string, string]> = [
     [
-      "Banco de dados e instância isolados (Single-Tenant)",
-      "Cada clínica opera em ambiente próprio com subdomínio exclusivo (suaclinica.frdoc.com.br), sem mistura de bancos de dados com terceiros.",
+      "Ambiente próprio (<clinica>.frdoc.com.br)",
+      "Instância e banco de dados isolados (Single-Tenant) com subdomínio exclusivo, SSL ativo e conformidade LGPD.",
     ],
     [
-      "Gestão técnica completa (tudo incluso)",
-      "Hospedagem dedicada, SSL, backups diários, monitoramento, atualizações e suporte em mensalidade unificada (um único boleto mensal).",
+      "Backup diário criptografado & Suporte técnico",
+      "Backups diários criptografados automatizados, monitoramento contínuo, atualizações e suporte técnico incluso.",
     ],
   ];
 
-  ensureSpace(68);
+  ensureSpace(64);
   infraItems.forEach(([t, d], idx) => {
     const ix = MARGIN_X + idx * (appColW + 10);
     page.drawRectangle({
       x: ix,
-      y: y - 60,
+      y: y - 56,
       width: appColW,
-      height: 60,
+      height: 56,
       color: C_CYAN_BG,
       borderColor: C_BORDER,
       borderWidth: 0.7,
@@ -1041,12 +1130,12 @@ export async function generatePropostaPdfBytes(
     page.drawText(sanitizeWinAnsi(t), {
       x: ix + 10,
       y: y - 14,
-      size: 8.4,
+      size: 8.3,
       font: fontBold,
       color: C_NAVY,
     });
     const lines = wrapLines(d, fontRegular, 7.9, appColW - 18);
-    lines.slice(0, 4).forEach((ln, lIdx) => {
+    lines.slice(0, 3).forEach((ln, lIdx) => {
       page.drawText(ln, {
         x: ix + 10,
         y: y - 26 - lIdx * 10,
@@ -1056,7 +1145,7 @@ export async function generatePropostaPdfBytes(
       });
     });
   });
-  y -= 72;
+  y -= 68;
 
   // =========================================================================
   // SEÇÃO 3 — IMPLANTAÇÃO TURNKEY (ESCOPO DO SETUP INICIAL)
@@ -1071,29 +1160,29 @@ export async function generatePropostaPdfBytes(
   const turnkeySteps: Array<{ step: string; title: string; desc: string }> = [
     {
       step: "01",
-      title: "Provisionamento de Infraestrutura Dedicada",
-      desc: "Criação do ambiente isolado, banco de dados exclusivo, subdomínio oficial com SSL, política de backups automáticos e contas iniciais de acesso.",
+      title: "Provisionamento do Ambiente Próprio",
+      desc: "Criação do ambiente isolado (<clinica>.frdoc.com.br), banco de dados exclusivo, certificado SSL, rotina de backup diário criptografado e contas iniciais.",
     },
     {
       step: "02",
-      title: "Personalização da Clínica",
-      desc: "Aplicação da marca (painel web, ícone e identidade do aplicativo PWA e cabeçalhos de receitas/laudos/PDFs), cadastro de perfis (RBAC), especialidades, agendas e pacotes de acompanhamento.",
+      title: "Personalização com a Marca da Clínica",
+      desc: "Identidade visual no painel web, ícone do PWA instalável do paciente e cabeçalhos de receitas/laudos/PDFs, cadastro de perfis (RBAC), especialidades e agendas.",
     },
     {
       step: "03",
       title: "Treinamento Prático por Perfil",
-      desc: "Sessões ao vivo direcionadas: (a) Recepção & Administração (agenda, pacotes, ativação de pacientes) e (b) Equipe Médica (prontuário, telemetria, dietas e módulo de Exames Laboratoriais Inteligentes & Laudos Comparativos).",
+      desc: "Sessões ao vivo direcionadas: (a) Recepção & Administração (agenda, pacotes, ativação de pacientes) e (b) Equipe Médica (prontuário, telemetria, dietas e exames inteligentes).",
     },
     {
       step: "04",
       title: "Material de Ativação para Pacientes",
-      desc: "Roteiro pronto de WhatsApp e guia rápido para orientar o paciente a acessar pelo link da clínica com CPF + data de nascimento e fixar o ícone do aplicativo na tela inicial do celular (Android e iPhone).",
+      desc: "Roteiro pronto de WhatsApp e guia rápido para orientar o paciente a acessar pelo link da clínica com CPF + data de nascimento e instalar o PWA na tela inicial.",
     },
   ];
 
   for (const st of turnkeySteps) {
-    const lines = wrapLines(st.desc, fontRegular, 8.3, CONTENT_WIDTH - 46);
-    const stepH = Math.max(38, lines.length * 11 + 18);
+    const lines = wrapLines(st.desc, fontRegular, 8.2, CONTENT_WIDTH - 46);
+    const stepH = Math.max(36, lines.length * 10.8 + 18);
     ensureSpace(stepH + 6);
 
     page.drawRectangle({
@@ -1124,15 +1213,15 @@ export async function generatePropostaPdfBytes(
     page.drawText(sanitizeWinAnsi(st.title), {
       x: MARGIN_X + 40,
       y: y - 13,
-      size: 9,
+      size: 8.9,
       font: fontBold,
       color: C_NAVY,
     });
     lines.forEach((ln, idx) => {
       page.drawText(ln, {
         x: MARGIN_X + 40,
-        y: y - 25 - idx * 11,
-        size: 8.3,
+        y: y - 24.5 - idx * 10.8,
+        size: 8.2,
         font: fontRegular,
         color: C_SLATE_700,
       });
@@ -1142,20 +1231,20 @@ export async function generatePropostaPdfBytes(
   }
 
   // =========================================================================
-  // SEÇÃO 4 — INVESTIMENTO — TABELA COMERCIAL (COBRANÇA MENSAL UNIFICADA)
+  // SEÇÃO 4 — INVESTIMENTO — NOVA TABELA OFICIAL DE PLANOS FRdoc
   // =========================================================================
   addPage();
   drawSectionHeading(
     "04",
-    "Investimento — Tabela Comercial (Cobrança Mensal Unificada)",
-    "Assinatura mensal recorrente com tudo incluso (painel web, aplicativo web instalável PWA, servidor dedicado, backups e suporte) em um único boleto mensal, sem cobranças avulsas."
+    "Investimento — Tabela Oficial de Planos FRdoc",
+    "Estrutura transparente por faixa de médicos ativos, com opção Mensal (setup parcelável em até 3x) ou Anual / Fidelidade 12 meses (isenção total de setup)."
   );
 
   // Banner Regra Transparente de Cobrança
   const ruleText =
-    "Regra de Cobrança Transparente: a mensalidade considera exclusivamente a quantidade de médicos com agenda ativa no sistema. Secretárias, recepção, equipe de apoio administrativo e diretoria são sempre inclusas sem custo adicional.";
-  const ruleLines = wrapLines(ruleText, fontRegular, 8.4, CONTENT_WIDTH - 24);
-  const ruleH = ruleLines.length * 11.5 + 14;
+    "Todos os planos incluem ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado e suporte técnico, sem taxas extras por paciente. Recepção, secretárias e diretoria administrativa são sempre inclusas sem custo adicional.";
+  const ruleLines = wrapLines(ruleText, fontRegular, 8.2, CONTENT_WIDTH - 24);
+  const ruleH = ruleLines.length * 11.2 + 14;
   ensureSpace(ruleH + 10);
 
   page.drawRectangle({
@@ -1170,19 +1259,19 @@ export async function generatePropostaPdfBytes(
   ruleLines.forEach((rl, idx) => {
     page.drawText(rl, {
       x: MARGIN_X + 12,
-      y: y - 13 - idx * 11.5,
-      size: 8.4,
+      y: y - 12.5 - idx * 11.2,
+      size: 8.2,
       font: idx === 0 ? fontBold : fontRegular,
       color: C_NAVY,
     });
   });
   y -= ruleH + 12;
 
-  // TABELA PRINCIPAL DE PLANOS (mantida íntegra na página)
-  const planosTableH = 22 + TABELA_PLANOS_OFICIAL.length * 28 + 18;
+  // TABELA OFICIAL DE 5 PLANOS (Solo, Essencial, Pro, Prime, Enterprise)
+  const planosTableH = 20 + 22 + TABELA_PLANOS_OFICIAL.length * 30 + 14;
   ensureSpace(planosTableH);
 
-  page.drawText("Tabela Principal de Planos FRdoc 2.0", {
+  page.drawText("Tabela Oficial de Planos FRdoc", {
     x: MARGIN_X,
     y,
     size: 9.5,
@@ -1191,16 +1280,15 @@ export async function generatePropostaPdfBytes(
   });
   y -= 13;
 
-  const pCols = [100, 86, 98, 124, CONTENT_WIDTH - 408];
+  const pCols = [104, 92, 82, 85, CONTENT_WIDTH - 363];
   const pHeaders = [
-    "Faixa / Porte",
-    "Médicos",
-    "Setup (Pag. Único)",
-    "Mensalidade Base (Recorrente)",
-    "Médico Adicional",
+    "Plano",
+    "Médicos Ativos",
+    "Implantação",
+    "Mensalidade",
+    "Plano Anual (Setup Isento)",
   ];
 
-  // Header da Tabela Principal
   const thH = 22;
   page.drawRectangle({
     x: MARGIN_X,
@@ -1223,8 +1311,8 @@ export async function generatePropostaPdfBytes(
   y -= thH;
 
   TABELA_PLANOS_OFICIAL.forEach((row, idx) => {
-    const isSelected = row.faixa === proposta.faixa;
-    const rowH = 28;
+    const isSelected = row.codigo === plano.codigo;
+    const rowH = 30;
 
     page.drawRectangle({
       x: MARGIN_X,
@@ -1246,198 +1334,276 @@ export async function generatePropostaPdfBytes(
       });
     }
 
-    const cells = [
-      isSelected ? `${row.nome} (SELECIONADO)` : row.nome,
-      row.medicos,
-      row.setupLabel,
-      row.mensalidadeBaseLabel,
-      row.adicionalMedicoLabel,
-    ];
-
-    let cx = MARGIN_X;
-    cells.forEach((val, cIdx) => {
-      const f = isSelected || cIdx === 0 ? fontBold : fontRegular;
-      const col = isSelected && cIdx === 0 ? C_EMERALD_DARK : C_NAVY;
-      page.drawText(sanitizeWinAnsi(val), {
-        x: cx + 6,
-        y: y - 17,
-        size: cIdx === 0 && isSelected ? 7.4 : 7.8,
-        font: f,
-        color: col,
+    // Col 0: Plano
+    page.drawText(
+      sanitizeWinAnsi(isSelected ? `${row.nome} (SELECIONADO)` : row.nome),
+      {
+        x: MARGIN_X + 7,
+        y: y - (isSelected ? 13 : 18),
+        size: isSelected ? 7.4 : 8,
+        font: fontBold,
+        color: isSelected ? C_EMERALD_DARK : C_NAVY,
+      }
+    );
+    if (isSelected) {
+      page.drawText(sanitizeWinAnsi(row.destaque).slice(0, 24), {
+        x: MARGIN_X + 7,
+        y: y - 23.5,
+        size: 6.5,
+        font: fontRegular,
+        color: C_SLATE_500,
       });
-      cx += pCols[cIdx];
+    }
+
+    // Col 1: Médicos
+    page.drawText(sanitizeWinAnsi(row.medicos), {
+      x: MARGIN_X + pCols[0] + 6,
+      y: y - 18,
+      size: 7.6,
+      font: isSelected ? fontBold : fontRegular,
+      color: C_NAVY,
     });
+
+    // Col 2: Implantação (Setup)
+    page.drawText(sanitizeWinAnsi(row.setupLabel), {
+      x: MARGIN_X + pCols[0] + pCols[1] + 6,
+      y: y - 18,
+      size: 7.8,
+      font: isSelected ? fontBold : fontRegular,
+      color: C_NAVY,
+    });
+
+    // Col 3: Mensalidade
+    page.drawText(sanitizeWinAnsi(row.mensalidadeLabel), {
+      x: MARGIN_X + pCols[0] + pCols[1] + pCols[2] + 6,
+      y: y - 18,
+      size: 7.8,
+      font: isSelected ? fontBold : fontRegular,
+      color: isSelected ? C_EMERALD_DARK : C_NAVY,
+    });
+
+    // Col 4: Plano Anual (2 linhas para máxima clareza)
+    const anualColX = MARGIN_X + pCols[0] + pCols[1] + pCols[2] + pCols[3] + 6;
+    if (row.sobConsulta) {
+      page.drawText("Sob consulta", {
+        x: anualColX,
+        y: y - 18,
+        size: 7.8,
+        font: isSelected ? fontBold : fontRegular,
+        color: C_NAVY,
+      });
+    } else {
+      page.drawText(sanitizeWinAnsi(row.anualLabel), {
+        x: anualColX,
+        y: y - 13,
+        size: 7.8,
+        font: fontBold,
+        color: isSelected ? C_EMERALD_DARK : C_NAVY,
+      });
+      page.drawText(sanitizeWinAnsi(`(${row.anualParcelasLabel})`), {
+        x: anualColX,
+        y: y - 23.5,
+        size: 6.8,
+        font: fontRegular,
+        color: C_SLATE_500,
+      });
+    }
 
     y -= rowH;
   });
 
   y -= 14;
 
-  // TABELA REFERÊNCIA RÁPIDA POR QUANTIDADE DE MÉDICOS (1 a 15 médicos — 2 colunas lado a lado, sem cortes!)
-  const refRows = getReferenciaMedicosTable();
-  const leftRef = refRows.slice(0, 8); // 1..8
-  const rightRef = refRows.slice(8, 15); // 9..15
-  const refBlockH = 16 + 18 + 8 * 17 + 12;
-  ensureSpace(refBlockH);
+  // COMPARATIVO DAS MODALIDADES PARA O PLANO SELECIONADO (MENSAL vs ANUAL)
+  const modCardW = (CONTENT_WIDTH - 10) / 2;
+  const modCardH = 78;
+  ensureSpace(modCardH + 22);
 
-  page.drawText("Referência Rápida por Quantidade de Médicos Ativos (1 a 15 médicos)", {
-    x: MARGIN_X,
-    y,
-    size: 9.5,
-    font: fontBold,
-    color: C_NAVY,
-  });
+  page.drawText(
+    sanitizeWinAnsi(
+      `Modalidades de Contratação — Plano ${plano.nome} (${medicosTexto})`
+    ),
+    {
+      x: MARGIN_X,
+      y,
+      size: 9.4,
+      font: fontBold,
+      color: C_NAVY,
+    }
+  );
   y -= 13;
 
-  const halfGap = 12;
-  const halfW = (CONTENT_WIDTH - halfGap) / 2;
-  const drawHalfRefTable = (
-    startX: number,
-    startY: number,
-    rowsData: typeof refRows
-  ) => {
-    let curY = startY;
-    const hH = 18;
-    const rCols = [52, 54, 72, halfW - 178];
+  const isMensalActive = modalidade === "MENSAL";
+  const isAnualActive = modalidade === "ANUAL";
 
+  const mensalSetupTxt = isCondicaoAbertura
+    ? `Setup: R$ 0,00 (Isento — Abertura / Primeiras 5)`
+    : setupSobConsulta
+      ? `Setup: Sob consulta`
+      : `Setup integral: ${formatBRL(isMensalActive ? proposta.setupFinal : setupTabelaRef)} (até 3x de ${formatBRL(Math.round((isMensalActive ? proposta.setupFinal : setupTabelaRef) / 3))})`;
+  const mensalRecTxt = mensalidadeSobConsulta
+    ? `Mensalidade: Sob consulta`
+    : `Mensalidade cheia: ${formatBRL(proposta.mensalidadeFinal)}/mês`;
+
+  const anualSetupTxt =
+    setupTabelaRef > 0
+      ? `Setup: R$ 0,00 (Isenção total — economia de ${formatBRL(setupTabelaRef)})`
+      : `Setup: R$ 0,00 (Isenção total na fidelidade 12 meses)`;
+  const anualRecTxt = mensalidadeSobConsulta
+    ? `Plano Anual: Sob consulta`
+    : `Anual: ${formatBRL(valorAnualFinalCents)}/ano (12x ${formatBRL(proposta.mensalidadeFinal)})`;
+
+  const modalidadeCards = [
+    {
+      active: isMensalActive,
+      badge: isMensalActive ? "SELECIONADA NESTA PROPOSTA" : "OPÇÃO MENSAL",
+      title: "Modalidade Mensal",
+      line1: mensalSetupTxt,
+      line2: mensalRecTxt,
+      line3:
+        "Setup integral parcelável em até 3x + mensalidade cheia, com flexibilidade mensal.",
+    },
+    {
+      active: isAnualActive,
+      badge: isAnualActive
+        ? "SELECIONADA NESTA PROPOSTA"
+        : "SETUP ISENTO (12 MESES)",
+      title: "Modalidade Anual / Fidelidade 12 meses",
+      line1: anualSetupTxt,
+      line2: anualRecTxt,
+      line3:
+        "Isenção total da taxa de implantação (Setup R$ 0,00), mantendo a mensalidade cheia.",
+    },
+  ];
+
+  modalidadeCards.forEach((mc, idx) => {
+    const mx = MARGIN_X + idx * (modCardW + 10);
     page.drawRectangle({
-      x: startX,
-      y: curY - hH,
-      width: halfW,
-      height: hH,
-      color: C_NAVY_LIGHT,
+      x: mx,
+      y: y - modCardH,
+      width: modCardW,
+      height: modCardH,
+      color: mc.active ? C_EMERALD_BG : C_WHITE,
+      borderColor: mc.active ? C_EMERALD : C_BORDER,
+      borderWidth: mc.active ? 1.2 : 0.7,
+    });
+    page.drawRectangle({
+      x: mx,
+      y: y - 3,
+      width: modCardW,
+      height: 3,
+      color: mc.active ? C_EMERALD : C_SLATE_500,
     });
 
-    const headers = ["Médicos", "Faixa", "Mensalidade", "Média/Méd."];
-    let hx = startX;
-    headers.forEach((h, i) => {
-      page.drawText(sanitizeWinAnsi(h), {
-        x: hx + 6,
-        y: curY - 12.5,
-        size: 7.4,
-        font: fontBold,
-        color: C_WHITE,
-      });
-      hx += rCols[i];
+    page.drawText(sanitizeWinAnsi(mc.badge), {
+      x: mx + 10,
+      y: y - 14,
+      size: 6.7,
+      font: fontBold,
+      color: mc.active ? C_EMERALD_DARK : C_SLATE_500,
     });
-    curY -= hH;
-
-    rowsData.forEach((item, idx) => {
-      const rH = 16.5;
-      const isExact = item.medicos === proposta.quantidadeMedicos;
-      page.drawRectangle({
-        x: startX,
-        y: curY - rH,
-        width: halfW,
-        height: rH,
-        color: isExact ? C_EMERALD_BG : idx % 2 === 1 ? C_BG_SOFT : C_WHITE,
-        borderColor: isExact ? C_EMERALD : C_BORDER,
-        borderWidth: isExact ? 0.9 : 0.5,
-      });
-
-      const vals = [
-        `${item.medicos} ${item.medicos === 1 ? "méd." : "méds."}`,
-        item.faixaLabel,
-        formatBRL(item.mensalidadeCents),
-        formatBRL(item.mediaPorMedicoCents),
-      ];
-
-      let rx = startX;
-      vals.forEach((v, cIdx) => {
-        page.drawText(sanitizeWinAnsi(v), {
-          x: rx + 6,
-          y: curY - 11.5,
-          size: 7.6,
-          font: isExact || cIdx === 2 ? fontBold : fontRegular,
-          color: isExact ? C_EMERALD_DARK : C_NAVY,
-        });
-        rx += rCols[cIdx];
-      });
-      curY -= rH;
+    page.drawText(sanitizeWinAnsi(mc.title), {
+      x: mx + 10,
+      y: y - 26.5,
+      size: 8.8,
+      font: fontBold,
+      color: C_NAVY,
     });
-  };
+    page.drawText(sanitizeWinAnsi(mc.line1).slice(0, 52), {
+      x: mx + 10,
+      y: y - 40,
+      size: 7.7,
+      font: fontBold,
+      color: mc.active ? C_EMERALD_DARK : C_SLATE_700,
+    });
+    page.drawText(sanitizeWinAnsi(mc.line2).slice(0, 52), {
+      x: mx + 10,
+      y: y - 52,
+      size: 7.8,
+      font: fontBold,
+      color: C_NAVY,
+    });
+    const noteLines = wrapLines(mc.line3, fontRegular, 7.1, modCardW - 20);
+    noteLines.slice(0, 2).forEach((nl, nIdx) => {
+      page.drawText(nl, {
+        x: mx + 10,
+        y: y - 63.5 - nIdx * 8.8,
+        size: 7.1,
+        font: fontRegular,
+        color: C_SLATE_500,
+      });
+    });
+  });
 
-  drawHalfRefTable(MARGIN_X, y, leftRef);
-  drawHalfRefTable(MARGIN_X + halfW + halfGap, y, rightRef);
+  y -= modCardH + 12;
 
-  y -= 18 + 8 * 16.5 + 10;
-
-  if (proposta.quantidadeMedicos > 15) {
-    ensureSpace(24);
-    page.drawText(
-      sanitizeWinAnsi(
-        `* Faixa Enterprise (${proposta.quantidadeMedicos} médicos): Base R$ 3.970,00 (15 médicos) + ${proposta.quantidadeMedicos - 15} × R$ 140,00 = ${formatBRL(proposta.mensalidadeBase)}/mês.`
-      ),
-      {
-        x: MARGIN_X,
-        y,
-        size: 8,
-        font: fontBold,
-        color: C_EMERALD_DARK,
-      }
-    );
-    y -= 14;
-  }
-
-  // BLOCO CONDIÇÃO ESPECIAL — CLÍNICA FUNDADORA (em destaque quando ativada)
-  if (proposta.clinicaFundadora) {
-    const founderH = 92;
-    ensureSpace(founderH + 10);
+  // BLOCO CONDIÇÃO ESPECIAL — ABERTURA / PRIMEIRAS 5 CLÍNICAS (quando ativada)
+  if (isCondicaoAbertura) {
+    const abH = 88;
+    ensureSpace(abH + 10);
 
     page.drawRectangle({
       x: MARGIN_X,
-      y: y - founderH,
+      y: y - abH,
       width: CONTENT_WIDTH,
-      height: founderH,
+      height: abH,
       color: C_EMERALD_BG,
       borderColor: C_EMERALD,
       borderWidth: 1.2,
     });
     page.drawRectangle({
       x: MARGIN_X,
-      y: y - founderH,
+      y: y - abH,
       width: 5,
-      height: founderH,
+      height: abH,
       color: C_EMERALD,
     });
 
     page.drawText(
-      "CONDIÇÃO ESPECIAL — CLÍNICA FUNDADORA (50% OFF NA IMPLANTAÇÃO)",
+      "CONDIÇÃO ESPECIAL — ABERTURA / PRIMEIRAS 5 CLÍNICAS (SETUP R$ 0,00)",
       {
         x: MARGIN_X + 15,
         y: y - 16,
-        size: 9.5,
+        size: 9.2,
         font: fontBold,
         color: C_EMERALD_DARK,
       }
     );
 
-    const fDesc =
-      "Benefício exclusivo para clínicas parceiras da etapa fundadora do FRdoc 2.0: 50% de desconto na Taxa de Implantação (Setup Turnkey), com possibilidade de parcelamento em até 3x mediante fidelidade contratual de 12 meses.";
-    const fLines = wrapLines(fDesc, fontRegular, 8.2, CONTENT_WIDTH - 28);
-    fLines.forEach((fl, idx) => {
-      page.drawText(fl, {
+    const abLines = wrapLines(
+      CONDICAO_ABERTURA_META.descricao,
+      fontRegular,
+      8.1,
+      CONTENT_WIDTH - 28
+    );
+    abLines.forEach((al, idx) => {
+      page.drawText(al, {
         x: MARGIN_X + 15,
-        y: y - 30 - idx * 11,
-        size: 8.2,
+        y: y - 29.5 - idx * 10.8,
+        size: 8.1,
         font: fontRegular,
         color: C_SLATE_700,
       });
     });
 
-    // Comparativo 3 colunas dentro do box Fundadora
-    const boxY = y - 62;
+    const boxY = y - 61;
     const compW = (CONTENT_WIDTH - 36) / 3;
     const compItems = [
-      { label: "Setup Tabela Oficial", val: formatBRL(proposta.setupTabela), color: C_SLATE_500 },
       {
-        label: "Benefício Clínica Fundadora",
-        val: `-${calc.descontoSetupPercent}% (${formatBRL(calc.descontoSetupCents)})`,
-        color: C_EMERALD,
+        label: "Setup Tabela Oficial",
+        val: setupTabelaRef > 0 ? formatBRL(setupTabelaRef) : "Sob consulta",
+        color: C_SLATE_500,
       },
       {
-        label: "Setup Final Negociado",
-        val: `${formatBRL(proposta.setupFinal)} (${proposta.formaPagamentoSetup})`,
+        label: "Setup Condição Abertura",
+        val: "R$ 0,00 (Isenção 100%)",
+        color: C_EMERALD_DARK,
+      },
+      {
+        label: "Mensalidade (Sem Desconto)",
+        val: mensalidadeSobConsulta
+          ? "Sob consulta"
+          : `${formatBRL(proposta.mensalidadeFinal)}/mês`,
         color: C_NAVY,
       },
     ];
@@ -1447,25 +1613,59 @@ export async function generatePropostaPdfBytes(
       page.drawText(sanitizeWinAnsi(ci.label), {
         x: bx,
         y: boxY,
-        size: 7.3,
+        size: 7.2,
         font: fontBold,
         color: C_SLATE_500,
       });
       page.drawText(sanitizeWinAnsi(ci.val), {
         x: bx,
-        y: boxY - 13,
+        y: boxY - 12.5,
         size: 8.6,
         font: fontBold,
         color: ci.color,
       });
     });
 
-    y -= founderH + 12;
+    y -= abH + 12;
+  } else if (isLegacyParcial) {
+    // Retrocompatibilidade limpa para propostas antigas já salvas com desconto parcial no setup
+    const legH = 52;
+    ensureSpace(legH + 10);
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - legH,
+      width: CONTENT_WIDTH,
+      height: legH,
+      color: C_EMERALD_BG,
+      borderColor: C_EMERALD,
+      borderWidth: 1,
+    });
+    page.drawText("CONDIÇÃO ESPECIAL APLICADA NA IMPLANTAÇÃO", {
+      x: MARGIN_X + 12,
+      y: y - 16,
+      size: 8.6,
+      font: fontBold,
+      color: C_EMERALD_DARK,
+    });
+    page.drawText(
+      sanitizeWinAnsi(
+        `Setup: de ${formatBRL(proposta.setupTabela)} por ${formatBRL(proposta.setupFinal)} (${proposta.formaPagamentoSetup})  •  Mensalidade: ${formatBRL(proposta.mensalidadeFinal)}/mês`
+      ),
+      {
+        x: MARGIN_X + 12,
+        y: y - 33,
+        size: 8.3,
+        font: fontBold,
+        color: C_NAVY,
+      }
+    );
+    y -= legH + 12;
   } else if (
-    proposta.setupFinal !== proposta.setupTabela ||
-    proposta.mensalidadeFinal !== proposta.mensalidadeBase
+    !isEnterprise &&
+    !isSetupAnualIsento &&
+    (proposta.setupFinal !== proposta.setupTabela ||
+      proposta.mensalidadeFinal !== proposta.mensalidadeBase)
   ) {
-    // Bloco discreto se houver negociação comercial personalizada sem flag Fundadora
     const negH = 44;
     ensureSpace(negH + 8);
     page.drawRectangle({
@@ -1499,14 +1699,61 @@ export async function generatePropostaPdfBytes(
     y -= negH + 12;
   }
 
-  // BLOCO SERVIÇOS OPCIONAIS SOB DEMANDA (mantido íntegro)
-  const optBlockEstimatedH = 20 + SERVICOS_OPCIONAIS_CATALOGO.length * 28 + 16;
+  // BLOCO GARANTIA COMERCIAL DE 15 DIAS (Obrigatório em todas as propostas)
+  const garLines = wrapLines(
+    GARANTIA_COMERCIAL_15_DIAS.descricao,
+    fontRegular,
+    8.1,
+    CONTENT_WIDTH - 28
+  );
+  const garH = 28 + garLines.length * 10.8 + 8;
+  ensureSpace(garH + 10);
+
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - garH,
+    width: CONTENT_WIDTH,
+    height: garH,
+    color: C_INDIGO_BG,
+    borderColor: C_INDIGO,
+    borderWidth: 0.9,
+  });
+  page.drawRectangle({
+    x: MARGIN_X,
+    y: y - garH,
+    width: 4,
+    height: garH,
+    color: C_INDIGO,
+  });
+  page.drawText(
+    "GARANTIA COMERCIAL DE 15 DIAS — CANCELAMENTO COM REEMBOLSO INTEGRAL",
+    {
+      x: MARGIN_X + 14,
+      y: y - 15,
+      size: 8.6,
+      font: fontBold,
+      color: C_NAVY,
+    }
+  );
+  garLines.forEach((gl, idx) => {
+    page.drawText(gl, {
+      x: MARGIN_X + 14,
+      y: y - 28 - idx * 10.8,
+      size: 8.1,
+      font: fontRegular,
+      color: C_SLATE_700,
+    });
+  });
+  y -= garH + 12;
+
+  // BLOCO SERVIÇOS OPCIONAIS SOB DEMANDA
+  const optBlockEstimatedH = 20 + SERVICOS_OPCIONAIS_CATALOGO.length * 26 + 14;
   ensureSpace(optBlockEstimatedH);
 
   page.drawText("Serviços Opcionais Sob Demanda (Contratação Avulsa)", {
     x: MARGIN_X,
     y,
-    size: 9.5,
+    size: 9.4,
     font: fontBold,
     color: C_NAVY,
   });
@@ -1515,7 +1762,7 @@ export async function generatePropostaPdfBytes(
   SERVICOS_OPCIONAIS_CATALOGO.forEach((cat, idx) => {
     const selected = opcionaisMap.get(cat.id);
     const isIncluded = Boolean(selected);
-    const rowH = 26;
+    const rowH = 25;
 
     page.drawRectangle({
       x: MARGIN_X,
@@ -1535,17 +1782,17 @@ export async function generatePropostaPdfBytes(
 
     page.drawText(sanitizeWinAnsi(cat.titulo), {
       x: MARGIN_X + 10,
-      y: y - 15.5,
-      size: 8.1,
+      y: y - 15,
+      size: 8.0,
       font: isIncluded ? fontBold : fontRegular,
       color: isIncluded ? C_EMERALD_DARK : C_NAVY,
     });
 
-    const pW = fontBold.widthOfTextAtSize(sanitizeWinAnsi(priceLabel), 8);
+    const pW = fontBold.widthOfTextAtSize(sanitizeWinAnsi(priceLabel), 7.9);
     page.drawText(sanitizeWinAnsi(priceLabel), {
       x: A4_WIDTH - MARGIN_X - pW - 10,
-      y: y - 15.5,
-      size: 8,
+      y: y - 15,
+      size: 7.9,
       font: isIncluded ? fontBold : fontRegular,
       color: isIncluded ? C_EMERALD_DARK : C_SLATE_500,
     });
@@ -1553,10 +1800,9 @@ export async function generatePropostaPdfBytes(
     y -= rowH;
   });
 
-  // Opcionais extras customizados fora do catálogo padrão, se existirem
   for (const extra of opcionaisSelecionados) {
     if (SERVICOS_OPCIONAIS_CATALOGO.some((c) => c.id === extra.id)) continue;
-    const rowH = 26;
+    const rowH = 25;
     ensureSpace(rowH + 4);
     page.drawRectangle({
       x: MARGIN_X,
@@ -1573,16 +1819,16 @@ export async function generatePropostaPdfBytes(
         : `INCLUSO: ${formatBRL(extra.valorCents)}`;
     page.drawText(sanitizeWinAnsi(extra.titulo), {
       x: MARGIN_X + 10,
-      y: y - 15.5,
-      size: 8.1,
+      y: y - 15,
+      size: 8.0,
       font: fontBold,
       color: C_EMERALD_DARK,
     });
-    const pW = fontBold.widthOfTextAtSize(sanitizeWinAnsi(priceLabel), 8);
+    const pW = fontBold.widthOfTextAtSize(sanitizeWinAnsi(priceLabel), 7.9);
     page.drawText(sanitizeWinAnsi(priceLabel), {
       x: A4_WIDTH - MARGIN_X - pW - 10,
-      y: y - 15.5,
-      size: 8,
+      y: y - 15,
+      size: 7.9,
       font: fontBold,
       color: C_EMERALD_DARK,
     });
@@ -1602,9 +1848,9 @@ export async function generatePropostaPdfBytes(
   );
 
   const roiPoints = [
-    "• Retenção imediata: basta evitar a evasão de apenas 1 a 2 pacientes em acompanhamento mensal ou renovar 1 único pacote de consultas para cobrir integralmente a mensalidade do ecossistema.",
-    "• Valor percebido elevado: pacientes que acompanham evolução laboratorial, dieta e glicemia no aplicativo web instalável (PWA) com a identidade da clínica têm aderência superior e maior taxa de indicação espontânea.",
-    "• Eficiência médica e de recepção: digitação de exames sem mouse, cálculos automáticos (HOMA-IR, Não-HDL, TG/HDL) e semáforo de pacotes economizam horas semanais de trabalho operacional.",
+    "• Retenção imediata: basta evitar a evasão de apenas 1 a 2 pacientes em acompanhamento mensal ou renovar 1 único pacote de consultas para cobrir integralmente a assinatura do FRdoc.",
+    "• Valor percebido elevado: pacientes que acompanham evolução laboratorial, dieta e glicemia no PWA instalável com a identidade da clínica têm aderência superior e maior indicação espontânea.",
+    "• Zero taxas extras por paciente: conforme sua base cresce, o investimento permanece previsível no plano contratado, com recepção, diretoria, backup criptografado e suporte técnico já inclusos.",
   ];
 
   const wrappedRoiPoints = roiPoints.map((pt) =>
@@ -1631,11 +1877,13 @@ export async function generatePropostaPdfBytes(
     color: C_INDIGO,
   });
 
-  const roiTitle = `Investimento médio nesta proposta: ${formatBRL(calc.valorMedioPorMedicoCents)}/mês por médico ativo`;
+  const roiTitle = mensalidadeSobConsulta
+    ? `Plano ${plano.nome} (${medicosTexto}) — Escopo dedicado sob medida`
+    : `Investimento médio nesta proposta: ${formatBRL(calc.valorMedioPorMedicoCents)}/mês por médico ativo`;
   page.drawText(sanitizeWinAnsi(roiTitle), {
     x: MARGIN_X + 14,
     y: y - 17,
-    size: 9.5,
+    size: 9.3,
     font: fontBold,
     color: C_NAVY,
   });
@@ -1663,39 +1911,39 @@ export async function generatePropostaPdfBytes(
   drawSectionHeading(
     "06",
     "Segurança, LGPD e Condições Comerciais Gerais",
-    "Transparência jurídica e técnica construída para a realidade de clínicas médicas."
+    "Transparência jurídica, garantia de 15 dias e governança técnica construídas para clínicas médicas."
   );
 
   const condicoes: Array<[string, string]> = [
     [
-      "Modelo Single-Tenant SaaS",
-      "Infraestrutura dedicada e isolada exclusivamente para a clínica contratante, sem compartilhamento de base de dados com outras clínicas.",
+      "Garantia Comercial de 15 Dias (Reembolso Integral)",
+      "A clínica conta com garantia comercial de 15 (quinze) dias corridos para cancelamento com reembolso integral (100%) dos valores pagos caso não se adapte à plataforma.",
     ],
     [
-      "Propriedade dos Dados 100% da Clínica",
-      "Todos os dados cadastrais, prontuários, exames e históricos pertencem integralmente à clínica contratante (Controladora nos termos da LGPD).",
+      "Modalidade Mensal vs. Modalidade Anual (Fidelidade 12 meses)",
+      "Na modalidade Mensal, a taxa de implantação (Setup) é integral e parcelável em até 3x, somada à mensalidade cheia. Na modalidade Anual (fidelidade 12 meses), há isenção total da taxa de implantação (Setup R$ 0,00), mantendo a mensalidade cheia.",
     ],
     [
-      "Portabilidade Contínua & Trilha de Auditoria (LGPD / CFM)",
-      "Exportação completa sob demanda a qualquer momento e registro imutável de acessos para conformidade com LGPD (Lei 13.709/2018) e resoluções do CFM.",
+      "Ambiente Próprio, Backup Diário Criptografado e Sem Taxas por Paciente",
+      "Todos os planos incluem ambiente isolado (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e base ilimitada de pacientes sem taxas adicionais por paciente.",
     ],
     [
-      "Upgrade de Faixa sem Novo Setup Integral",
-      "Ao expandir o corpo clínico, a migração de faixa é realizada de forma fluida com ajuste apenas da mensalidade conforme a tabela oficial vigente, sem cobrança de novo Setup integral.",
+      "Propriedade dos Dados 100% da Clínica & Portabilidade (LGPD / CFM)",
+      "Todos os dados cadastrais, prontuários, exames e históricos pertencem integralmente à clínica (Controladora nos termos da Lei 13.709/2018), com exportação estruturada sob demanda e auditoria imutável.",
     ],
     [
-      "Reajuste Anual (IPCA) & Encerramento sem Aprisionamento",
-      "Reajuste anual simples pela variação do IPCA. Em caso de encerramento, a clínica mantém garantia contratual de exportação completa de sua base em formato estruturado.",
+      "Upgrade Fluido entre Planos & Reajuste Anual (IPCA)",
+      "Ao expandir o corpo clínico entre os planos (Solo, Essencial, Pro, Prime e Enterprise), o reenquadramento ocorre de forma fluida sem cobrança de novo Setup integral. Reajuste anual pela variação positiva do IPCA.",
     ],
     [
       "Prazo de Entrega & Go-Live",
-      "De 5 a 10 dias úteis após o aceite desta proposta, assinatura eletrônica do contrato e confirmação do pagamento inicial do Setup.",
+      "De 5 a 10 dias úteis após o aceite desta proposta, assinatura eletrônica do contrato e confirmação da etapa inicial.",
     ],
   ];
 
   for (const [titulo, desc] of condicoes) {
-    const dLines = wrapLines(desc, fontRegular, 8.2, CONTENT_WIDTH - 18);
-    const itemH = dLines.length * 11 + 16;
+    const dLines = wrapLines(desc, fontRegular, 8.1, CONTENT_WIDTH - 18);
+    const itemH = dLines.length * 10.8 + 15;
     ensureSpace(itemH + 4);
 
     page.drawRectangle({
@@ -1708,15 +1956,15 @@ export async function generatePropostaPdfBytes(
     page.drawText(sanitizeWinAnsi(titulo), {
       x: MARGIN_X + 12,
       y: y - 10,
-      size: 8.6,
+      size: 8.5,
       font: fontBold,
       color: C_NAVY,
     });
     dLines.forEach((dl, idx) => {
       page.drawText(dl, {
         x: MARGIN_X + 12,
-        y: y - 21.5 - idx * 11,
-        size: 8.2,
+        y: y - 21 - idx * 10.8,
+        size: 8.1,
         font: fontRegular,
         color: C_SLATE_700,
       });
@@ -1728,7 +1976,6 @@ export async function generatePropostaPdfBytes(
   // =========================================================================
   // SEÇÃO 7 — ACEITE DA PROPOSTA E PRÓXIMOS PASSOS
   // =========================================================================
-  // Garantir que o Quadro de Aceite + Assinaturas não fiquem órfãos
   const opcionaisResumo =
     opcionaisSelecionados.length > 0
       ? opcionaisSelecionados
@@ -1740,37 +1987,78 @@ export async function generatePropostaPdfBytes(
           .join("; ")
       : "Nenhum serviço opcional contratado nesta etapa";
 
-  const setupResumoAceite = proposta.clinicaFundadora
-    ? `${formatBRL(proposta.setupFinal)} — Condição Clínica Fundadora (50% OFF sobre ${formatBRL(proposta.setupTabela)}) · Pagamento: ${proposta.formaPagamentoSetup} · Fidelidade 12 meses`
-    : `${formatBRL(proposta.setupFinal)} · Forma de pagamento: ${proposta.formaPagamentoSetup}`;
+  let setupResumoAceite: string;
+  if (isSetupAnualIsento) {
+    setupResumoAceite =
+      setupTabelaRef > 0
+        ? `R$ 0,00 — Isenção total no Plano Anual / Fidelidade 12 meses (economia de ${formatBRL(setupTabelaRef)})`
+        : "R$ 0,00 — Isenção total no Plano Anual / Fidelidade 12 meses";
+  } else if (isCondicaoAbertura) {
+    setupResumoAceite =
+      setupTabelaRef > 0
+        ? `R$ 0,00 — Isento pela Condição Especial Abertura / Primeiras 5 Clínicas (de ${formatBRL(setupTabelaRef)} por R$ 0,00 no plano mensal mediante depoimento e autorização de referência)`
+        : "R$ 0,00 — Isento pela Condição Especial Abertura / Primeiras 5 Clínicas (mediante depoimento e autorização de referência)";
+  } else if (isLegacyParcial) {
+    setupResumoAceite = `${formatBRL(proposta.setupFinal)} — Condição especial aplicada (de ${formatBRL(proposta.setupTabela)}) · Pagamento: ${proposta.formaPagamentoSetup}`;
+  } else if (setupSobConsulta) {
+    setupResumoAceite = "Sob consulta (escopo Enterprise personalizado)";
+  } else {
+    setupResumoAceite = `${formatBRL(proposta.setupFinal)} · Parcelável em até 3x de ${formatBRL(setupParcela3xCents)} · ${proposta.formaPagamentoSetup}`;
+  }
 
-  const mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês · Vencimento todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico`;
+  let mensalidadeResumoAceite: string;
+  if (mensalidadeSobConsulta) {
+    mensalidadeResumoAceite = "Sob consulta (escopo Enterprise personalizado)";
+  } else if (modalidade === "ANUAL") {
+    mensalidadeResumoAceite = `${formatBRL(valorAnualFinalCents)}/ano (12x de ${formatBRL(proposta.mensalidadeFinal)}/mês · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")})`;
+  } else {
+    mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês (mensalidade cheia) · Venc. todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico`;
+  }
 
   const aceiteRows: Array<[string, string]> = [
     ["Clínica Contratante", clinicaLinha],
-    ["Plano / Faixa Escolhida", `Faixa ${faixaMeta.label} (${faixaMeta.range})`],
-    ["Quantidade Inicial de Médicos", `${medicosTexto} (recepção e diretoria inclusas)`],
-    ["Implantação / Setup (Pagamento Único)", setupResumoAceite],
-    ["Mensalidade (Tudo Incluso)", mensalidadeResumoAceite],
+    ["Plano Escolhido", `Plano ${plano.nome} (${plano.medicos})`],
+    [
+      "Médicos Ativos & Equipe",
+      `${medicosTexto} (recepção, secretárias e diretoria inclusas)`,
+    ],
+    [
+      "Modalidade de Contratação",
+      modalidade === "ANUAL"
+        ? "Anual / Fidelidade 12 meses (Setup isento)"
+        : "Mensal",
+    ],
+    ["Implantação (Setup)", setupResumoAceite],
+    [
+      modalidade === "ANUAL" ? "Assinatura Anual" : "Mensalidade",
+      mensalidadeResumoAceite,
+    ],
+    [
+      "Escopo Incluso",
+      "Ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente",
+    ],
+    [
+      "Garantia Comercial",
+      "15 dias corridos para cancelamento com reembolso integral (100%) caso a clínica não se adapte",
+    ],
     ["Serviços Opcionais Inclusos", opcionaisResumo],
   ];
 
   if (proposta.observacoesComerciais?.trim()) {
-    aceiteRows.push(["Observações Comerciais", proposta.observacoesComerciais.trim()]);
+    aceiteRows.push([
+      "Observações Comerciais",
+      proposta.observacoesComerciais.trim(),
+    ]);
   }
 
-  // Estima altura total da Seção 7 para evitar cortes feios
-  const aceiteCol1 = 178;
+  const aceiteCol1 = 162;
   const aceiteCol2 = CONTENT_WIDTH - aceiteCol1;
   const computedAceiteHeights = aceiteRows.map(([, v]) => {
-    const lines = wrapLines(v, fontRegular, 8.6, aceiteCol2 - 18);
-    return Math.max(22, lines.length * 11.5 + 10);
+    const lines = wrapLines(v, fontRegular, 8.4, aceiteCol2 - 18);
+    return Math.max(21, lines.length * 11.2 + 9);
   });
   const totalAceiteH =
-    66 +
-    22 +
-    computedAceiteHeights.reduce((a, b) => a + b, 0) +
-    115;
+    66 + 22 + computedAceiteHeights.reduce((a, b) => a + b, 0) + 115;
 
   ensureSpace(Math.min(totalAceiteH, 360));
   drawSectionHeading(
@@ -1779,9 +2067,8 @@ export async function generatePropostaPdfBytes(
     "Após o aceite, enviamos o contrato eletrônico para assinatura em 1 clique e iniciamos imediatamente o provisionamento."
   );
 
-  // 3 Próximos Passos rápidos
   const nextStepsText =
-    "1. Confirmação deste quadro comercial   •   2. Assinatura eletrônica do Contrato SaaS FRdoc 2.0   •   3. Provisionamento, personalização e Go-Live (5 a 10 dias úteis)";
+    "1. Confirmação deste quadro comercial   •   2. Assinatura eletrônica do Contrato SaaS FRdoc   •   3. Provisionamento, personalização e Go-Live (5 a 10 dias úteis)";
   const nsLines = wrapLines(nextStepsText, fontBold, 8.1, CONTENT_WIDTH - 20);
   const nsH = nsLines.length * 11 + 12;
   ensureSpace(nsH + 10);
@@ -1805,11 +2092,10 @@ export async function generatePropostaPdfBytes(
   });
   y -= nsH + 10;
 
-  // Cabeçalho do Quadro de Aceite
   const aceiteHeaderH = 22;
   const tableTotalH =
     aceiteHeaderH + computedAceiteHeights.reduce((a, b) => a + b, 0);
-  ensureSpace(tableTotalH + 10);
+  ensureSpace(Math.min(tableTotalH + 10, 220));
 
   page.drawRectangle({
     x: MARGIN_X,
@@ -1837,7 +2123,7 @@ export async function generatePropostaPdfBytes(
   y -= aceiteHeaderH;
 
   aceiteRows.forEach(([label, val], idx) => {
-    const valLines = wrapLines(val, fontRegular, 8.6, aceiteCol2 - 18);
+    const valLines = wrapLines(val, fontRegular, 8.4, aceiteCol2 - 18);
     const rowH = computedAceiteHeights[idx];
     ensureSpace(rowH + 4);
 
@@ -1867,8 +2153,8 @@ export async function generatePropostaPdfBytes(
 
     page.drawText(sanitizeWinAnsi(label), {
       x: MARGIN_X + 10,
-      y: y - 14,
-      size: 8.2,
+      y: y - 13.5,
+      size: 8.1,
       font: fontBold,
       color: C_SLATE_700,
     });
@@ -1876,9 +2162,9 @@ export async function generatePropostaPdfBytes(
     valLines.forEach((vl, lIdx) => {
       page.drawText(vl, {
         x: MARGIN_X + aceiteCol1 + 10,
-        y: y - 14 - lIdx * 11.5,
-        size: 8.6,
-        font: idx === 3 || idx === 4 ? fontBold : fontRegular,
+        y: y - 13.5 - lIdx * 11.2,
+        size: 8.4,
+        font: idx === 4 || idx === 5 ? fontBold : fontRegular,
         color: C_NAVY,
       });
     });
@@ -1907,7 +2193,6 @@ export async function generatePropostaPdfBytes(
   const sigGap = 32;
   const sigColW = (CONTENT_WIDTH - sigGap) / 2;
 
-  // Esquerda: Responsável pela Clínica
   page.drawLine({
     start: { x: MARGIN_X, y },
     end: { x: MARGIN_X + sigColW, y },
@@ -1941,7 +2226,6 @@ export async function generatePropostaPdfBytes(
     color: C_SLATE_700,
   });
 
-  // Direita: FRdoc
   const rightSigX = MARGIN_X + sigColW + sigGap;
   page.drawLine({
     start: { x: rightSigX, y },
@@ -1977,7 +2261,7 @@ export async function generatePropostaPdfBytes(
   const allPages = pdfDoc.getPages();
   const totalPages = allPages.length;
   const footerLeft = sanitizeWinAnsi(
-    "FRdoc — Ecossistema Clínico em Infraestrutura Dedicada | frdoc.com.br | contato@frdoc.com.br"
+    "FRdoc — Ambiente Próprio, PWA do Paciente e Backup Criptografado | frdoc.com.br | contato@frdoc.com.br"
   );
 
   allPages.forEach((p, idx) => {
@@ -1991,7 +2275,7 @@ export async function generatePropostaPdfBytes(
     p.drawText(footerLeft, {
       x: MARGIN_X,
       y: 23,
-      size: 7.4,
+      size: 7.3,
       font: fontRegular,
       color: C_SLATE_500,
     });

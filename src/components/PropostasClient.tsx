@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  Printer,
   Search,
   Sparkles,
   Trash2,
@@ -23,8 +24,10 @@ import { formatBRL, formatDateBR, getDaysDiffFromToday } from "@/lib/format";
 import {
   buildPropostaWhatsAppMessage,
   computeValidadeDate,
-  PROPOSTA_FAIXA_META,
+  inferModalidadeCobranca,
+  isLegacyFundadoraDescontoParcial,
   PROPOSTA_STATUS_META,
+  resolvePlanoComercial,
   type ServicoOpcionalItem,
 } from "@/lib/proposta-pricing";
 import { sanitizeBrazilianPhone } from "@/lib/whatsapp";
@@ -184,12 +187,14 @@ export function PropostasClient() {
   }
 
   async function handleCopyWhatsApp(proposta: PropostaListItem) {
+    const modalidade = inferModalidadeCobranca(proposta.formaPagamentoSetup);
     const message = buildPropostaWhatsAppMessage({
       numero: proposta.numero,
       clinicaNome: proposta.clinicaNome,
       responsavelNome: proposta.responsavelNome,
       faixa: proposta.faixa,
       quantidadeMedicos: proposta.quantidadeMedicos,
+      modalidade,
       clinicaFundadora: proposta.clinicaFundadora,
       setupTabela: proposta.setupTabela,
       setupFinal: proposta.setupFinal,
@@ -209,6 +214,7 @@ export function PropostasClient() {
     setDuplicatingId(proposta.id);
     setError(null);
     try {
+      const modalidade = inferModalidadeCobranca(proposta.formaPagamentoSetup);
       const res = await fetch("/api/propostas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -223,6 +229,7 @@ export function PropostasClient() {
           validadeDias: proposta.validadeDias,
           status: "RASCUNHO",
           quantidadeMedicos: proposta.quantidadeMedicos,
+          modalidade,
           clinicaFundadora: proposta.clinicaFundadora,
           setupFinal: proposta.setupFinal,
           mensalidadeFinal: proposta.mensalidadeFinal,
@@ -303,10 +310,10 @@ export function PropostasClient() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-[#0F172A]">
-            Propostas Comerciais — FRdoc 2.0
+            Propostas Comerciais — FRdoc
           </h1>
           <p className="text-xs text-[#64748B]">
-            Ecossistema 100% Web + PWA instalável · Cálculo oficial por faixa de médicos, PDF executivo pronto para WhatsApp e conversão direta em contrato.
+            Planos Solo, Essencial, Pro, Prime e Enterprise · Modalidades Mensal e Anual (Setup isento), garantia de 15 dias e PDF executivo pronto para envio.
           </p>
         </div>
 
@@ -405,7 +412,7 @@ export function PropostasClient() {
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
                 <th className="px-4 py-2.5">Número</th>
                 <th className="px-4 py-2.5">Clínica & Responsável</th>
-                <th className="px-4 py-2.5">Faixa / Médicos</th>
+                <th className="px-4 py-2.5">Plano / Médicos</th>
                 <th className="px-4 py-2.5">Valores</th>
                 <th className="px-4 py-2.5">Validade</th>
                 <th className="px-4 py-2.5">Status</th>
@@ -434,7 +441,7 @@ export function PropostasClient() {
                       Nenhuma proposta encontrada.
                     </p>
                     <p className="mt-1 text-[11px] text-[#64748B]">
-                      Crie sua primeira proposta comercial FRdoc 2.0 com cálculo automático e PDF executivo.
+                      Crie sua primeira proposta comercial FRdoc com cálculo automático da tabela oficial e PDF executivo.
                     </p>
                     <Link
                       href="/propostas/nova"
@@ -447,7 +454,31 @@ export function PropostasClient() {
                 </tr>
               ) : (
                 filteredPropostas.map((p) => {
-                  const faixaMeta = PROPOSTA_FAIXA_META[p.faixa];
+                  const plano = resolvePlanoComercial(
+                    p.quantidadeMedicos,
+                    p.faixa
+                  );
+                  const modalidade = inferModalidadeCobranca(
+                    p.formaPagamentoSetup
+                  );
+                  const isEnterprise = plano.codigo === "ENTERPRISE";
+                  const isAbertura =
+                    modalidade === "MENSAL" &&
+                    p.clinicaFundadora &&
+                    p.setupFinal === 0;
+                  const isLegacyParcial = isLegacyFundadoraDescontoParcial(
+                    p.clinicaFundadora,
+                    p.setupTabela,
+                    p.setupFinal
+                  );
+                  const setupSobConsulta =
+                    isEnterprise &&
+                    modalidade === "MENSAL" &&
+                    !p.clinicaFundadora &&
+                    p.setupFinal === 0;
+                  const mensalidadeSobConsulta =
+                    isEnterprise && p.mensalidadeFinal === 0;
+
                   const statusMeta = PROPOSTA_STATUS_META[p.status];
                   const validadeDate = computeValidadeDate(
                     p.dataEmissao,
@@ -468,6 +499,7 @@ export function PropostasClient() {
                           responsavelNome: p.responsavelNome,
                           faixa: p.faixa,
                           quantidadeMedicos: p.quantidadeMedicos,
+                          modalidade,
                           clinicaFundadora: p.clinicaFundadora,
                           setupTabela: p.setupTabela,
                           setupFinal: p.setupFinal,
@@ -517,18 +549,28 @@ export function PropostasClient() {
                         </p>
                       </td>
 
-                      {/* Faixa / Médicos */}
+                      {/* Plano / Médicos */}
                       <td className="px-4 py-3 align-middle">
                         <div className="flex flex-wrap items-center gap-1">
                           <span
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${faixaMeta.badgeClass}`}
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${plano.badgeClass}`}
                           >
-                            {faixaMeta.label}
+                            {plano.nome}
                           </span>
-                          {p.clinicaFundadora && (
+                          {modalidade === "ANUAL" && (
+                            <span className="inline-flex items-center rounded-md border border-cyan-200 bg-cyan-50 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800">
+                              Anual 12m
+                            </span>
+                          )}
+                          {isAbertura && (
                             <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#059669]">
                               <Sparkles className="h-2.5 w-2.5" />
-                              Fundadora
+                              Abertura (5 Clínicas)
+                            </span>
+                          )}
+                          {isLegacyParcial && (
+                            <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Cond. Especial
                             </span>
                           )}
                         </div>
@@ -541,13 +583,27 @@ export function PropostasClient() {
                       {/* Valores */}
                       <td className="px-4 py-3 align-middle">
                         <p className="font-mono-num text-[13px] font-semibold text-[#0F172A]">
-                          {formatBRL(p.mensalidadeFinal)}
-                          <span className="font-sans text-[11px] font-normal text-[#64748B]">
-                            /mês
-                          </span>
+                          {mensalidadeSobConsulta ? (
+                            "Sob consulta"
+                          ) : (
+                            <>
+                              {formatBRL(p.mensalidadeFinal)}
+                              <span className="font-sans text-[11px] font-normal text-[#64748B]">
+                                /mês
+                              </span>
+                            </>
+                          )}
                         </p>
                         <p className="font-mono-num text-[11px] text-[#64748B]">
-                          Setup (único) {formatBRL(p.setupFinal)} · {formatBRL(mediaMedico)}/méd.
+                          {setupSobConsulta
+                            ? "Setup: Sob consulta"
+                            : p.setupFinal === 0
+                              ? "Setup: Isento (R$ 0,00)"
+                              : `Setup: ${formatBRL(p.setupFinal)}`}
+                          {!mensalidadeSobConsulta &&
+                            (modalidade === "ANUAL"
+                              ? ` · Anual ${formatBRL(p.mensalidadeFinal * 12)}`
+                              : ` · ${formatBRL(mediaMedico)}/méd.`)}
                         </p>
                       </td>
 
@@ -602,6 +658,16 @@ export function PropostasClient() {
                       {/* Ações diretas */}
                       <td className="px-4 py-3 text-right align-middle">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <a
+                            href={`/api/propostas/${p.id}/pdf?inline=1`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Visualizar / imprimir PDF comercial"
+                            className="rounded-md border border-[#E2E8F0] bg-white p-1.5 text-[#64748B] transition hover:bg-slate-50 hover:text-[#0F172A]"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                          </a>
+
                           <a
                             href={`/api/propostas/${p.id}/pdf`}
                             title="Baixar PDF comercial pronto"

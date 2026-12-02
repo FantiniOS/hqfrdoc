@@ -23,7 +23,10 @@ import {
   calculateOfficialPricing,
   CLINIC_STATUS_META,
   INFRA_TYPE_LABELS,
-  PLAN_TIER_LABELS,
+  OFFICIAL_PLAN_BY_CODE,
+  OFFICIAL_PLAN_OPTIONS,
+  resolveClinicPlanCode,
+  type OfficialPlanCode,
 } from "@/lib/pricing";
 
 export interface LatestContractSummary {
@@ -80,7 +83,13 @@ const STATUS_OPTIONS: ClinicStatus[] = [
   "CANCELED",
 ];
 
-const TIER_OPTIONS: PlanTier[] = ["SMALL", "MEDIUM", "LARGE", "ENTERPRISE"];
+const PLAN_CODE_OPTIONS: OfficialPlanCode[] = [
+  "SOLO",
+  "ESSENCIAL",
+  "PRO",
+  "PRIME",
+  "ENTERPRISE",
+];
 
 const INFRA_OPTIONS: InfraType[] = [
   "ORACLE_ALWAYS_FREE",
@@ -123,11 +132,11 @@ export function ClinicModal({
   const [status, setStatus] = useState<ClinicStatus>("ACTIVE");
 
   const [activeDoctors, setActiveDoctors] = useState(1);
-  const [planTier, setPlanTier] = useState<PlanTier>("SMALL");
+  const [planCode, setPlanCode] = useState<OfficialPlanCode>("SOLO");
   const [isFounder, setIsFounder] = useState(false);
-  const [setupInput, setSetupInput] = useState("1800,00");
+  const [setupInput, setSetupInput] = useState("490,00");
   const [setupInstallments, setSetupInstallments] = useState("1");
-  const [monthlyInput, setMonthlyInput] = useState("790,00");
+  const [monthlyInput, setMonthlyInput] = useState("490,00");
   const [manualPriceOverride, setManualPriceOverride] = useState(false);
   const [dueDay, setDueDay] = useState(10);
   const [startDate, setStartDate] = useState(getTodaySaoPaulo().ymd);
@@ -167,7 +176,7 @@ export function ClinicModal({
       setSubdomain(clinic.subdomain ?? "");
       setStatus(clinic.status);
       setActiveDoctors(clinic.activeDoctors);
-      setPlanTier(clinic.planTier);
+      setPlanCode(resolveClinicPlanCode(clinic.planTier, clinic.activeDoctors));
       setIsFounder(clinic.isFounder);
       setSetupInput(centsToReaisString(clinic.setupFeeCents));
       setSetupInstallments(String(clinic.setupInstallments ?? 1));
@@ -201,7 +210,7 @@ export function ClinicModal({
       setSubdomain("");
       setStatus("ACTIVE");
       setActiveDoctors(1);
-      setPlanTier(initial.tier);
+      setPlanCode(initial.planCode);
       setIsFounder(false);
       setSetupInput(centsToReaisString(initial.setupFeeCents));
       setSetupInstallments("1");
@@ -297,18 +306,26 @@ export function ClinicModal({
     const safeDoctors = Math.max(1, Math.min(500, Math.trunc(nextValue || 1)));
     setActiveDoctors(safeDoctors);
 
-    if (!manualPriceOverride && !isFounder) {
+    if (!manualPriceOverride) {
       const suggestion = calculateOfficialPricing(safeDoctors);
-      setPlanTier(suggestion.tier);
-      setSetupInput(centsToReaisString(suggestion.setupFeeCents));
-      setMonthlyInput(centsToReaisString(suggestion.monthlyFeeCents));
+      setPlanCode(suggestion.planCode);
+      if (!suggestion.isCustomPricing) {
+        setSetupInput(
+          centsToReaisString(isFounder ? 0 : suggestion.setupFeeCents)
+        );
+        setMonthlyInput(centsToReaisString(suggestion.monthlyFeeCents));
+      }
     }
   }
 
   function applyOfficialTable() {
-    setPlanTier(officialPricing.tier);
-    setSetupInput(centsToReaisString(officialPricing.setupFeeCents));
-    setMonthlyInput(centsToReaisString(officialPricing.monthlyFeeCents));
+    setPlanCode(officialPricing.planCode);
+    if (!officialPricing.isCustomPricing) {
+      setSetupInput(
+        centsToReaisString(isFounder ? 0 : officialPricing.setupFeeCents)
+      );
+      setMonthlyInput(centsToReaisString(officialPricing.monthlyFeeCents));
+    }
     setManualPriceOverride(false);
   }
 
@@ -337,7 +354,7 @@ export function ClinicModal({
       subdomain: subdomain || null,
       status,
       activeDoctors,
-      planTier,
+      planTier: OFFICIAL_PLAN_BY_CODE[planCode].dbTier,
       isFounder,
       setupFeeCents: parseBRLToCents(setupInput),
       setupInstallments:
@@ -381,10 +398,12 @@ export function ClinicModal({
     }
   }
 
-  const differsFromOfficial =
-    parseBRLToCents(setupInput) !== officialPricing.setupFeeCents ||
-    parseBRLToCents(monthlyInput) !== officialPricing.monthlyFeeCents ||
-    planTier !== officialPricing.tier;
+  const expectedSetupCents = isFounder ? 0 : officialPricing.setupFeeCents;
+  const differsFromOfficial = officialPricing.isCustomPricing
+    ? planCode !== officialPricing.planCode
+    : parseBRLToCents(setupInput) !== expectedSetupCents ||
+      parseBRLToCents(monthlyInput) !== officialPricing.monthlyFeeCents ||
+      planCode !== officialPricing.planCode;
 
   return (
     <SlideOverDrawer
@@ -632,30 +651,51 @@ export function ClinicModal({
           </div>
         </div>
 
-        {/* Seção 2: Plano FRdoc 2.0 & Contrato */}
+        {/* Seção 2: Plano FRdoc & Fidelidade */}
         <div className="space-y-3 border-t border-[#E2E8F0] pt-5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold tracking-wider text-[#64748B] uppercase">
-              Plano FRdoc 2.0 & Fidelidade
+              Plano FRdoc & Fidelidade
             </h3>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-[#0F172A]">
               <input
                 type="checkbox"
                 checked={isFounder}
-                onChange={(e) => setIsFounder(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIsFounder(checked);
+                  if (!manualPriceOverride && !officialPricing.isCustomPricing) {
+                    setSetupInput(
+                      centsToReaisString(
+                        checked ? 0 : officialPricing.setupFeeCents
+                      )
+                    );
+                  }
+                }}
                 className="h-3.5 w-3.5 accent-[#059669]"
               />
-              Clínica Fundadora
+              Condição Abertura (Primeiras 5)
             </label>
           </div>
 
           <div className="flex items-center justify-between rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-xs">
             <span className="text-[#64748B]">
               Tabela Oficial ({officialPricing.tierLabel}):{" "}
-              <strong className="font-mono-num text-[#0F172A]">
-                {formatBRL(officialPricing.monthlyFeeCents)}/mês
-              </strong>{" "}
-              + Setup {formatBRL(officialPricing.setupFeeCents)}
+              {officialPricing.isCustomPricing ? (
+                <strong className="text-[#0F172A]">
+                  Sob consulta (defina valores negociados)
+                </strong>
+              ) : (
+                <>
+                  <strong className="font-mono-num text-[#0F172A]">
+                    {formatBRL(officialPricing.monthlyFeeCents)}/mês
+                  </strong>{" "}
+                  + Setup{" "}
+                  {isFounder
+                    ? "R$ 0,00 (isento)"
+                    : formatBRL(officialPricing.setupFeeCents)}
+                </>
+              )}
             </span>
             {differsFromOfficial && (
               <button
@@ -686,21 +726,35 @@ export function ClinicModal({
 
             <div>
               <label className="mb-1 block text-xs font-medium text-[#0F172A]">
-                Faixa
+                Plano
               </label>
               <select
-                value={planTier}
+                value={planCode}
                 onChange={(e) => {
-                  setPlanTier(e.target.value as PlanTier);
-                  setManualPriceOverride(true);
+                  const nextCode = e.target.value as OfficialPlanCode;
+                  setPlanCode(nextCode);
+                  const opt = OFFICIAL_PLAN_OPTIONS.find(
+                    (o) => o.code === nextCode
+                  );
+                  if (opt && !opt.isCustomPricing && !manualPriceOverride) {
+                    setSetupInput(
+                      centsToReaisString(isFounder ? 0 : opt.setupFeeCents)
+                    );
+                    setMonthlyInput(centsToReaisString(opt.monthlyFeeCents));
+                  } else {
+                    setManualPriceOverride(true);
+                  }
                 }}
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669]"
               >
-                {TIER_OPTIONS.map((t) => (
-                  <option key={t} value={t}>
-                    {PLAN_TIER_LABELS[t].label}
-                  </option>
-                ))}
+                {PLAN_CODE_OPTIONS.map((code) => {
+                  const meta = OFFICIAL_PLAN_BY_CODE[code];
+                  return (
+                    <option key={code} value={code}>
+                      {meta.label} ({meta.range})
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
