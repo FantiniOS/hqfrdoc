@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import {
   platformErrorResponse,
   provisionPlatformClinic,
@@ -73,7 +73,7 @@ const provisionSchema = z.object({
  * A resposta pode conter `diretoria.senha_temporaria` (exibida uma única vez) — nunca logada.
  */
 export async function POST(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   const body = await request.json().catch(() => null);

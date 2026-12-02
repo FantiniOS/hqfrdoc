@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import { ensureMonthlyInvoicesForCompetence } from "@/lib/billing-automation";
 import { getShortCompetenceLabel, isValidCompetence } from "@/lib/format";
 
@@ -11,7 +11,7 @@ const generateSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

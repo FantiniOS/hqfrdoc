@@ -7,6 +7,7 @@ import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const isExpired = searchParams.get("expired") === "1";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -33,10 +34,20 @@ function LoginForm() {
       }
 
       const rawNext = searchParams.get("next");
-      const safeNext =
-        rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
-          ? rawNext
+      const defaultDest =
+        typeof data.defaultRedirect === "string" && data.defaultRedirect
+          ? data.defaultRedirect
           : "/";
+      const safeNext =
+        data.role === "PARCEIRO"
+          ? rawNext &&
+            (rawNext.startsWith("/parceiro") || rawNext.startsWith("/propostas")) &&
+            !rawNext.startsWith("//")
+            ? rawNext
+            : defaultDest
+          : rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
+            ? rawNext
+            : defaultDest;
 
       router.replace(safeNext);
       router.refresh();
@@ -64,11 +75,21 @@ function LoginForm() {
 
         <div className="rounded-xl border border-[#E2E8F0] bg-white p-6">
           <h1 className="text-sm font-semibold text-[#0F172A]">
-            Acessar painel executivo
+            Acessar painel FRdoc HQ
           </h1>
           <p className="mt-1 text-xs text-[#64748B]">
-            Uso exclusivo da administração FRdoc.
+            Acesso restrito para administração e parceiros autorizados.
           </p>
+
+          {isExpired && !error && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span>
+                Sua sessão expirou ou o acesso foi desativado. Faça login
+                novamente.
+              </span>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
             <div>
@@ -76,7 +97,7 @@ function LoginForm() {
                 htmlFor="username"
                 className="mb-1.5 block text-xs font-medium text-[#0F172A]"
               >
-                Usuário
+                Usuário ou E-mail
               </label>
               <input
                 id="username"
@@ -87,7 +108,7 @@ function LoginForm() {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="fantini"
+                placeholder="fantini ou parceiro@empresa.com.br"
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder-slate-400 outline-none transition focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
               />
             </div>

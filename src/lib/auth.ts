@@ -6,8 +6,22 @@ export const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 dias
 const JWT_ISSUER = "frdoc-hq";
 const JWT_AUDIENCE = "frdoc-hq-owner";
 
+export type AppUserRole = "ADMIN" | "PARCEIRO";
+
 export interface SessionPayload {
   sub: string;
+  uid: string | null;
+  name: string;
+  role: AppUserRole;
+  isEnvOwner: boolean;
+}
+
+export interface SignSessionInput {
+  sub: string;
+  uid?: string | null;
+  name?: string;
+  role: AppUserRole;
+  isEnvOwner?: boolean;
 }
 
 function getJwtSecretBytes(): Uint8Array | null {
@@ -18,23 +32,39 @@ function getJwtSecretBytes(): Uint8Array | null {
   return new TextEncoder().encode(secret);
 }
 
-export async function signSessionToken(username: string): Promise<string> {
+export async function signSessionToken(
+  input: string | SignSessionInput
+): Promise<string> {
   const secretBytes = getJwtSecretBytes();
   if (!secretBytes) {
-    throw new Error("HQ_JWT_SECRET não configurada ou muito curta (mínimo 16 caracteres).");
+    throw new Error(
+      "HQ_JWT_SECRET não configurada ou muito curta (mínimo 16 caracteres)."
+    );
   }
 
-  return new SignJWT({ role: "owner" })
+  const normalized: SignSessionInput =
+    typeof input === "string"
+      ? { sub: input, uid: null, name: input, role: "ADMIN", isEnvOwner: true }
+      : input;
+
+  return new SignJWT({
+    role: normalized.role,
+    uid: normalized.uid ?? null,
+    name: normalized.name ?? normalized.sub,
+    isEnvOwner: Boolean(normalized.isEnvOwner),
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setIssuer(JWT_ISSUER)
     .setAudience(JWT_AUDIENCE)
-    .setSubject(username)
+    .setSubject(normalized.sub)
     .setExpirationTime(`${SESSION_DURATION_SECONDS}s`)
     .sign(secretBytes);
 }
 
-export async function verifySessionToken(token: string | undefined): Promise<SessionPayload | null> {
+export async function verifySessionToken(
+  token: string | undefined
+): Promise<SessionPayload | null> {
   if (!token) return null;
   const secretBytes = getJwtSecretBytes();
   if (!secretBytes) return null;
@@ -50,7 +80,27 @@ export async function verifySessionToken(token: string | undefined): Promise<Ses
       return null;
     }
 
-    return { sub: payload.sub };
+    const rawRole = typeof payload.role === "string" ? payload.role : "";
+    const role: AppUserRole = rawRole === "PARCEIRO" ? "PARCEIRO" : "ADMIN";
+    const uid =
+      typeof payload.uid === "string" && payload.uid.trim()
+        ? payload.uid.trim()
+        : null;
+    // Sessões antigas emitidas com role="owner" ou sem uid continuam válidas como owner ADMIN
+    const isEnvOwner =
+      Boolean(payload.isEnvOwner) || rawRole === "owner" || uid === null;
+    const name =
+      typeof payload.name === "string" && payload.name.trim()
+        ? payload.name.trim()
+        : payload.sub;
+
+    return {
+      sub: payload.sub,
+      uid,
+      name,
+      role,
+      isEnvOwner,
+    };
   } catch {
     return null;
   }

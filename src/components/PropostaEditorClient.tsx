@@ -14,6 +14,7 @@ import {
   Download,
   FileSignature,
   Loader2,
+  Lock,
   Minus,
   Plus,
   Printer,
@@ -24,6 +25,7 @@ import {
   Sparkles,
   UserPlus,
 } from "lucide-react";
+import type { AppUserRole } from "@/lib/auth";
 import {
   centsToReaisString,
   dateToInputYMD,
@@ -106,6 +108,13 @@ const STATUS_OPTIONS: PropostaStatus[] = [
   "EXPIRADA",
 ];
 
+const PARTNER_STATUS_OPTIONS: PropostaStatus[] = [
+  "RASCUNHO",
+  "ENVIADA",
+  "RECUSADA",
+  "EXPIRADA",
+];
+
 function buildInitialOpcionaisState(
   existing?: ServicoOpcionalItem[]
 ): Record<string, OptionalState> {
@@ -151,13 +160,16 @@ export function PropostaEditorClient({
   clinics,
   initialProposta = null,
   preselectedClienteId = null,
+  userRole = "ADMIN",
 }: {
   clinics: ClinicOptionItem[];
   initialProposta?: InitialPropostaData | null;
   preselectedClienteId?: string | null;
+  userRole?: AppUserRole;
 }) {
   const router = useRouter();
   const isEditing = Boolean(initialProposta);
+  const isPartner = userRole === "PARCEIRO";
 
   const preselectedClinic = useMemo(() => {
     const targetId = initialProposta?.clienteId ?? preselectedClienteId;
@@ -328,17 +340,28 @@ export function PropostaEditorClient({
     for (const cat of SERVICOS_OPCIONAIS_CATALOGO) {
       const st = opcionaisState[cat.id];
       if (!st?.selected) continue;
-      list.push({
-        id: cat.id,
-        titulo: cat.titulo,
-        descricao: cat.descricao,
-        referenciaPreco: cat.referenciaPreco,
-        sobConsulta: st.sobConsulta,
-        valorCents: st.sobConsulta ? null : parseBRLToCents(st.valorInput),
-      });
+      if (isPartner) {
+        list.push({
+          id: cat.id,
+          titulo: cat.titulo,
+          descricao: cat.descricao,
+          referenciaPreco: cat.referenciaPreco,
+          sobConsulta: cat.sobConsultaPadrao || cat.valorPadraoCents === null,
+          valorCents: cat.valorPadraoCents,
+        });
+      } else {
+        list.push({
+          id: cat.id,
+          titulo: cat.titulo,
+          descricao: cat.descricao,
+          referenciaPreco: cat.referenciaPreco,
+          sobConsulta: st.sobConsulta,
+          valorCents: st.sobConsulta ? null : parseBRLToCents(st.valorInput),
+        });
+      }
     }
     return list;
-  }, [opcionaisState]);
+  }, [opcionaisState, isPartner]);
 
   const calc = useMemo(
     () =>
@@ -346,22 +369,25 @@ export function PropostaEditorClient({
         quantidadeMedicos,
         modalidade,
         clinicaFundadora: condicaoAbertura,
-        setupFinalOverrideCents: setupManual
-          ? setupInput.trim() === ""
-            ? 0
-            : parseBRLToCents(setupInput)
-          : null,
-        mensalidadeFinalOverrideCents: mensalidadeManual
-          ? mensalidadeInput.trim() === ""
-            ? 0
-            : parseBRLToCents(mensalidadeInput)
-          : null,
+        setupFinalOverrideCents:
+          !isPartner && setupManual
+            ? setupInput.trim() === ""
+              ? 0
+              : parseBRLToCents(setupInput)
+            : null,
+        mensalidadeFinalOverrideCents:
+          !isPartner && mensalidadeManual
+            ? mensalidadeInput.trim() === ""
+              ? 0
+              : parseBRLToCents(mensalidadeInput)
+            : null,
         servicosOpcionais: servicosOpcionaisSelecionados,
       }),
     [
       quantidadeMedicos,
       modalidade,
       condicaoAbertura,
+      isPartner,
       setupManual,
       setupInput,
       mensalidadeManual,
@@ -715,7 +741,7 @@ export function PropostaEditorClient({
             </>
           )}
 
-          {isEditing && status === "ACEITA" && (
+          {!isPartner && isEditing && status === "ACEITA" && (
             <button
               type="button"
               onClick={() => void handleConvertToContract()}
@@ -751,7 +777,9 @@ export function PropostaEditorClient({
                   1. Clínica Contratante & Contato
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Selecione uma clínica cadastrada no HQ ou informe um lead novo sem sair da tela.
+                  {isPartner
+                    ? "Selecione uma das suas indicações cadastradas ou informe um lead novo."
+                    : "Selecione uma clínica cadastrada no HQ ou informe um lead novo sem sair da tela."}
                 </p>
               </div>
 
@@ -766,7 +794,7 @@ export function PropostaEditorClient({
                   }`}
                 >
                   <Building2 className="h-3.5 w-3.5 text-[#059669]" />
-                  Cliente do HQ
+                  {isPartner ? "Minhas Indicações" : "Cliente do HQ"}
                 </button>
                 <button
                   type="button"
@@ -949,16 +977,23 @@ export function PropostaEditorClient({
                   Todos os planos incluem ambiente próprio, PWA do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente.
                 </p>
               </div>
-              {(calc.setupSobNegociacaoManual ||
-                calc.mensalidadeSobNegociacaoManual) && (
-                <button
-                  type="button"
-                  onClick={handleRestoreOfficialPricing}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-medium text-[#059669] transition hover:bg-emerald-50"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Restaurar Tabela Oficial
-                </button>
+              {isPartner ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-[#64748B]">
+                  <Lock className="h-3 w-3" />
+                  Tabela oficial vigente
+                </span>
+              ) : (
+                (calc.setupSobNegociacaoManual ||
+                  calc.mensalidadeSobNegociacaoManual) && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreOfficialPricing}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-xs font-medium text-[#059669] transition hover:bg-emerald-50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Restaurar Tabela Oficial
+                  </button>
+                )
               )}
             </div>
 
@@ -1199,10 +1234,21 @@ export function PropostaEditorClient({
 
             {calc.isEnterprise && (
               <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-[11px] text-sky-900">
-                <strong>Plano Enterprise (acima de 15 médicos):</strong> deixe
-                os campos abaixo em branco para exibir{" "}
-                <strong>&ldquo;Sob consulta&rdquo;</strong> ou informe valores
-                customizados negociados para esta clínica.
+                {isPartner ? (
+                  <>
+                    <strong>Plano Enterprise (acima de 15 médicos):</strong>{" "}
+                    será emitido como{" "}
+                    <strong>&ldquo;Sob consulta&rdquo;</strong> conforme a
+                    tabela oficial vigente do FRdoc.
+                  </>
+                ) : (
+                  <>
+                    <strong>Plano Enterprise (acima de 15 médicos):</strong>{" "}
+                    deixe os campos abaixo em branco para exibir{" "}
+                    <strong>&ldquo;Sob consulta&rdquo;</strong> ou informe
+                    valores customizados negociados para esta clínica.
+                  </>
+                )}
               </div>
             )}
 
@@ -1211,43 +1257,75 @@ export function PropostaEditorClient({
               <div>
                 <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
                   <span>Implantação / Setup (R$)</span>
-                  {calc.setupSobNegociacaoManual && (
-                    <span className="text-[10px] font-semibold text-amber-700">
-                      Customizado
+                  {isPartner ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#64748B]">
+                      <Lock className="h-2.5 w-2.5" />
+                      Tabela oficial
                     </span>
+                  ) : (
+                    calc.setupSobNegociacaoManual && (
+                      <span className="text-[10px] font-semibold text-amber-700">
+                        Customizado
+                      </span>
+                    )
                   )}
                 </label>
-                <input
-                  type="text"
-                  value={setupInput}
-                  placeholder={calc.isEnterprise ? "Sob consulta" : "0,00"}
-                  onChange={(e) => {
-                    setSetupInput(e.target.value);
-                    setSetupManual(true);
-                  }}
-                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
-                />
+                {isPartner ? (
+                  <div
+                    aria-label="Implantação / Setup (Tabela oficial)"
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A]"
+                  >
+                    {calc.resumoFormatado.setupFinal}
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={setupInput}
+                    placeholder={calc.isEnterprise ? "Sob consulta" : "0,00"}
+                    onChange={(e) => {
+                      setSetupInput(e.target.value);
+                      setSetupManual(true);
+                    }}
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
+                  />
+                )}
               </div>
 
               <div>
                 <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
                   <span>Mensalidade Cheia (R$)</span>
-                  {calc.mensalidadeSobNegociacaoManual && (
-                    <span className="text-[10px] font-semibold text-amber-700">
-                      Customizado
+                  {isPartner ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#64748B]">
+                      <Lock className="h-2.5 w-2.5" />
+                      Tabela oficial
                     </span>
+                  ) : (
+                    calc.mensalidadeSobNegociacaoManual && (
+                      <span className="text-[10px] font-semibold text-amber-700">
+                        Customizado
+                      </span>
+                    )
                   )}
                 </label>
-                <input
-                  type="text"
-                  value={mensalidadeInput}
-                  placeholder={calc.isEnterprise ? "Sob consulta" : "0,00"}
-                  onChange={(e) => {
-                    setMensalidadeInput(e.target.value);
-                    setMensalidadeManual(true);
-                  }}
-                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#059669] placeholder-slate-400 outline-none focus:border-[#059669]"
-                />
+                {isPartner ? (
+                  <div
+                    aria-label="Mensalidade Cheia (Tabela oficial)"
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 font-mono-num text-sm font-semibold text-[#059669]"
+                  >
+                    {calc.resumoFormatado.mensalidadeFinal}
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    value={mensalidadeInput}
+                    placeholder={calc.isEnterprise ? "Sob consulta" : "0,00"}
+                    onChange={(e) => {
+                      setMensalidadeInput(e.target.value);
+                      setMensalidadeManual(true);
+                    }}
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#059669] placeholder-slate-400 outline-none focus:border-[#059669]"
+                  />
+                )}
               </div>
 
               <div>
@@ -1332,16 +1410,24 @@ export function PropostaEditorClient({
                   </label>
                   <select
                     value={status}
+                    disabled={isPartner && status === "ACEITA"}
                     onChange={(e) =>
                       setStatus(e.target.value as PropostaStatus)
                     }
-                    className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs font-medium text-[#0F172A] outline-none focus:border-[#059669]"
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs font-medium text-[#0F172A] outline-none focus:border-[#059669] disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
                   >
-                    {STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {PROPOSTA_STATUS_META[st].label}
+                    {(isPartner ? PARTNER_STATUS_OPTIONS : STATUS_OPTIONS).map(
+                      (st) => (
+                        <option key={st} value={st}>
+                          {PROPOSTA_STATUS_META[st].label}
+                        </option>
+                      )
+                    )}
+                    {isPartner && status === "ACEITA" && (
+                      <option value="ACEITA">
+                        {PROPOSTA_STATUS_META.ACEITA.label}
                       </option>
-                    ))}
+                    )}
                   </select>
                 </div>
               </div>
@@ -1416,49 +1502,60 @@ export function PropostaEditorClient({
                         </div>
                       </label>
 
-                      {isSelected && (
-                        <div className="flex shrink-0 items-center gap-2 pl-6 sm:pl-0">
-                          <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#64748B]">
-                            <input
-                              type="checkbox"
-                              checked={st.sobConsulta}
-                              onChange={(e) =>
-                                setOpcionaisState((prev) => ({
-                                  ...prev,
-                                  [cat.id]: {
-                                    ...prev[cat.id],
-                                    sobConsulta: e.target.checked,
-                                  },
-                                }))
-                              }
-                              className="h-3.5 w-3.5 accent-[#059669]"
-                            />
-                            Sob consulta
-                          </label>
-                          {!st.sobConsulta && (
-                            <div className="flex items-center rounded-lg border border-[#E2E8F0] bg-white px-2">
-                              <span className="text-[11px] text-[#64748B]">
-                                R$
-                              </span>
+                      {isSelected &&
+                        (isPartner ? (
+                          <div className="flex shrink-0 items-center pl-6 sm:pl-0">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 font-mono-num text-[11px] font-semibold text-[#334155]">
+                              <Lock className="h-2.5 w-2.5 text-[#64748B]" />
+                              {cat.sobConsultaPadrao ||
+                              cat.valorPadraoCents === null
+                                ? "Sob consulta"
+                                : formatBRL(cat.valorPadraoCents)}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex shrink-0 items-center gap-2 pl-6 sm:pl-0">
+                            <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#64748B]">
                               <input
-                                type="text"
-                                value={st.valorInput}
+                                type="checkbox"
+                                checked={st.sobConsulta}
                                 onChange={(e) =>
                                   setOpcionaisState((prev) => ({
                                     ...prev,
                                     [cat.id]: {
                                       ...prev[cat.id],
-                                      valorInput: e.target.value,
+                                      sobConsulta: e.target.checked,
                                     },
                                   }))
                                 }
-                                placeholder="0,00"
-                                className="w-20 py-1 pl-1.5 font-mono-num text-xs font-semibold text-[#0F172A] outline-none"
+                                className="h-3.5 w-3.5 accent-[#059669]"
                               />
-                            </div>
-                          )}
-                        </div>
-                      )}
+                              Sob consulta
+                            </label>
+                            {!st.sobConsulta && (
+                              <div className="flex items-center rounded-lg border border-[#E2E8F0] bg-white px-2">
+                                <span className="text-[11px] text-[#64748B]">
+                                  R$
+                                </span>
+                                <input
+                                  type="text"
+                                  value={st.valorInput}
+                                  onChange={(e) =>
+                                    setOpcionaisState((prev) => ({
+                                      ...prev,
+                                      [cat.id]: {
+                                        ...prev[cat.id],
+                                        valorInput: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  placeholder="0,00"
+                                  className="w-20 py-1 pl-1.5 font-mono-num text-xs font-semibold text-[#0F172A] outline-none"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ))}
                     </div>
                   </div>
                 );

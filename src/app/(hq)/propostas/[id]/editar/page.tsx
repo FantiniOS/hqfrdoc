@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { PropostaEditorClient } from "@/components/PropostaEditorClient";
-import { getServerSession } from "@/lib/auth-server";
+import {
+  getServerSession,
+  requireAuthenticatedPageSession,
+} from "@/lib/auth-server";
 import { prisma } from "@/lib/prisma";
 import { normalizeServicosOpcionais } from "@/lib/proposta-pricing";
 
@@ -20,13 +23,18 @@ export async function generateMetadata({
   const { id } = await params;
   const proposta = await prisma.propostaComercial.findUnique({
     where: { id },
-    select: { numero: true, clinicaNome: true },
+    select: { numero: true, clinicaNome: true, parceiroId: true },
   });
 
+  if (
+    !proposta ||
+    (session.role === "PARCEIRO" && proposta.parceiroId !== session.uid)
+  ) {
+    return { title: "Proposta Comercial — FRdoc HQ" };
+  }
+
   return {
-    title: proposta
-      ? `${proposta.numero} — ${proposta.clinicaNome} | FRdoc HQ`
-      : "Editar Proposta — FRdoc HQ",
+    title: `${proposta.numero} — ${proposta.clinicaNome} | FRdoc HQ`,
   };
 }
 
@@ -35,16 +43,14 @@ export default async function EditarPropostaPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession();
-  if (!session) {
-    redirect("/login");
-  }
-
+  const session = await requireAuthenticatedPageSession();
+  const isPartner = session.role === "PARCEIRO";
   const { id } = await params;
 
   const [proposta, clinics] = await Promise.all([
     prisma.propostaComercial.findUnique({ where: { id } }),
     prisma.clinic.findMany({
+      where: isPartner ? { parceiroId: session.uid ?? "__none__" } : undefined,
       orderBy: [{ name: "asc" }],
       select: {
         id: true,
@@ -65,9 +71,15 @@ export default async function EditarPropostaPage({
     notFound();
   }
 
+  // Isolamento estrito por URL direta: PARCEIRO nunca abre proposta de terceiros
+  if (isPartner && (!session.uid || proposta.parceiroId !== session.uid)) {
+    redirect("/propostas");
+  }
+
   return (
     <PropostaEditorClient
       clinics={clinics}
+      userRole={session.role}
       initialProposta={{
         id: proposta.id,
         numero: proposta.numero,

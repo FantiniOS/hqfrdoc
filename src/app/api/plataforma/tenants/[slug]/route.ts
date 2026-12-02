@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import {
   platformErrorResponse,
   updatePlatformTenant,
@@ -45,7 +45,7 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   const { slug: rawSlug } = await params;

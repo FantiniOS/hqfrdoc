@@ -359,6 +359,11 @@ export const CLINIC_STATUS_META: Record<
   ClinicStatus,
   { label: string; badgeClass: string; dotClass: string }
 > = {
+  PRE_CADASTRO: {
+    label: "Pré-cadastro",
+    badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    dotClass: "bg-indigo-500",
+  },
   ACTIVE: {
     label: "Ativa",
     badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",

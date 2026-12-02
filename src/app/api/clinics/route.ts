@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+import { Prisma, type ClinicStatus } from "@prisma/client";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { forbiddenResponse, requireApiSession } from "@/lib/auth-server";
 import {
   addOneYearUTC,
+  getTodaySaoPaulo,
   normalizeSubdomain,
   parseDateInputToUTC,
 } from "@/lib/format";
@@ -13,12 +14,21 @@ import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
+const ALL_CLINIC_STATUSES: ClinicStatus[] = [
+  "PRE_CADASTRO",
+  "ACTIVE",
+  "ONBOARDING",
+  "DELINQUENT",
+  "PAUSED",
+  "CANCELED",
+];
+
 const optionalPositiveInt = z.preprocess(
   (val) => (val === "" || val === null || val === undefined ? null : Number(val)),
   z.number().int().min(1).max(60).nullable()
 );
 
-const clinicPayloadSchema = z.object({
+const adminClinicPayloadSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome da clínica."),
   legalName: z.string().trim().max(200).optional().nullable(),
   cnpj: z.string().trim().max(32).optional().nullable(),
@@ -36,15 +46,30 @@ const clinicPayloadSchema = z.object({
     .nullable(),
   subdomain: z.string().trim().optional().nullable(),
   status: z
-    .enum(["ACTIVE", "ONBOARDING", "DELINQUENT", "PAUSED", "CANCELED"])
+    .enum([
+      "PRE_CADASTRO",
+      "ACTIVE",
+      "ONBOARDING",
+      "DELINQUENT",
+      "PAUSED",
+      "CANCELED",
+    ])
     .default("ONBOARDING"),
-  activeDoctors: z.coerce.number().int().min(1, "Informe pelo menos 1 médico ativo.").max(500),
+  activeDoctors: z.coerce
+    .number()
+    .int()
+    .min(1, "Informe pelo menos 1 médico ativo.")
+    .max(500),
   planTier: z.enum(["SMALL", "MEDIUM", "LARGE", "ENTERPRISE"]).optional(),
   isFounder: z.boolean().default(false),
   setupFeeCents: z.coerce.number().int().min(0),
   setupInstallments: optionalPositiveInt.optional(),
   monthlyFeeCents: z.coerce.number().int().min(0),
-  dueDay: z.coerce.number().int().min(1, "Dia entre 1 e 28.").max(28, "Dia entre 1 e 28."),
+  dueDay: z.coerce
+    .number()
+    .int()
+    .min(1, "Dia entre 1 e 28.")
+    .max(28, "Dia entre 1 e 28."),
   startDate: z.string().min(8, "Informe a data de início."),
   nextAdjustmentDate: z.string().optional().nullable(),
   contractStartDate: z.string().optional().nullable(),
@@ -55,10 +80,32 @@ const clinicPayloadSchema = z.object({
     .default("ORACLE_ALWAYS_FREE"),
   infraCostCents: z.coerce.number().int().min(0).default(0),
   technicalNotes: z.string().trim().optional().nullable(),
+  parceiroId: z.string().trim().optional().nullable(),
+});
+
+const partnerIndicationSchema = z.object({
+  name: z.string().trim().min(2, "Informe o nome da clínica."),
+  cnpj: z.string().trim().max(32).optional().nullable(),
+  responsibleName: z.string().trim().min(2, "Informe o médico responsável."),
+  whatsapp: z.string().trim().min(8, "Informe o WhatsApp de contato."),
+  email: z
+    .string()
+    .trim()
+    .email("Informe um e-mail válido.")
+    .or(z.literal(""))
+    .optional()
+    .nullable(),
+  activeDoctors: z.coerce
+    .number()
+    .int()
+    .min(1, "Informe pelo menos 1 médico ativo.")
+    .max(500)
+    .default(1),
+  technicalNotes: z.string().trim().max(2000).optional().nullable(),
 });
 
 export async function GET(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -68,11 +115,16 @@ export async function GET(request: Request) {
 
     const where: Prisma.ClinicWhereInput = {};
 
-    if (
-      status &&
-      ["ACTIVE", "ONBOARDING", "DELINQUENT", "PAUSED", "CANCELED"].includes(status)
-    ) {
-      where.status = status as Prisma.ClinicWhereInput["status"];
+    // Isolamento estrito: PARCEIRO vê EXCLUSIVAMENTE suas próprias indicações
+    if (session.role === "PARCEIRO") {
+      if (!session.uid) {
+        return forbiddenResponse("Sessão de parceiro inválida.");
+      }
+      where.parceiroId = session.uid;
+    }
+
+    if (status && ALL_CLINIC_STATUSES.includes(status as ClinicStatus)) {
+      where.status = status as ClinicStatus;
     }
 
     if (search) {
@@ -86,10 +138,47 @@ export async function GET(request: Request) {
       ];
     }
 
-    const [clinics, settings] = await Promise.all([
+    if (session.role === "PARCEIRO") {
+      const clinics = await prisma.clinic.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          cnpj: true,
+          responsibleName: true,
+          whatsapp: true,
+          email: true,
+          status: true,
+          activeDoctors: true,
+          planTier: true,
+          setupFeeCents: true,
+          monthlyFeeCents: true,
+          technicalNotes: true,
+          startDate: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: [{ createdAt: "desc" }],
+      });
+
+      return NextResponse.json(
+        { clinics },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const [clinics, settings, partners] = await Promise.all([
       prisma.clinic.findMany({
         where,
         include: {
+          parceiro: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              ativo: true,
+            },
+          },
           contracts: {
             orderBy: { createdAt: "desc" },
             take: 1,
@@ -107,11 +196,17 @@ export async function GET(request: Request) {
         orderBy: [{ createdAt: "desc" }],
       }),
       getOrCreateSettings(),
+      prisma.user.findMany({
+        where: { role: "PARCEIRO" },
+        orderBy: [{ name: "asc" }],
+        select: { id: true, name: true, email: true, ativo: true },
+      }),
     ]);
 
     return NextResponse.json(
       {
         clinics,
+        partners,
         defaultFidelityMonths: settings.defaultFidelityMonths,
       },
       { headers: { "Cache-Control": "no-store" } }
@@ -126,16 +221,79 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
     const body = await request.json().catch(() => null);
-    const parsed = clinicPayloadSchema.safeParse(body);
 
+    // =========================================================================
+    // FLUXO PARCEIRO: força no servidor status = PRE_CADASTRO e parceiroId = session.uid
+    // Jamais provisiona na VPS nem aceita override manual de preços/status.
+    // =========================================================================
+    if (session.role === "PARCEIRO") {
+      if (!session.uid) {
+        return forbiddenResponse("Sessão de parceiro inválida.");
+      }
+
+      const parsed = partnerIndicationSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          {
+            error:
+              parsed.error.issues[0]?.message ?? "Dados da indicação inválidos.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const data = parsed.data;
+      const official = calculateOfficialPricing(data.activeDoctors);
+      const today = parseDateInputToUTC(getTodaySaoPaulo().ymd);
+
+      const clinic = await prisma.clinic.create({
+        data: {
+          name: data.name,
+          legalName: null,
+          cnpj: data.cnpj?.trim() || null,
+          responsibleName: data.responsibleName,
+          whatsapp: data.whatsapp,
+          email: data.email?.trim() || null,
+          subdomain: null,
+          status: "PRE_CADASTRO",
+          activeDoctors: data.activeDoctors,
+          planTier: official.tier,
+          isFounder: false,
+          setupFee: Number((official.setupFeeCents / 100).toFixed(2)),
+          setupFeeCents: official.setupFeeCents,
+          setupInstallments: null,
+          monthlyFeeCents: official.monthlyFeeCents,
+          dueDay: 10,
+          startDate: today,
+          nextAdjustmentDate: addOneYearUTC(today),
+          contractStartDate: null,
+          fidelityMonths: null,
+          contractStatus: "DRAFT",
+          infraType: "ORACLE_ALWAYS_FREE",
+          infraCostCents: 0,
+          technicalNotes: data.technicalNotes?.trim() || null,
+          parceiroId: session.uid,
+        },
+      });
+
+      return NextResponse.json({ clinic }, { status: 201 });
+    }
+
+    // =========================================================================
+    // FLUXO ADMIN: cadastro completo com status livre e vínculo opcional a parceiro
+    // =========================================================================
+    const parsed = adminClinicPayloadSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Dados da clínica inválidos." },
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Dados da clínica inválidos.",
+        },
         { status: 400 }
       );
     }
@@ -149,6 +307,17 @@ export async function POST(request: Request) {
     const contractStartDate = data.contractStartDate?.trim()
       ? parseDateInputToUTC(data.contractStartDate)
       : null;
+
+    let linkedParceiroId: string | null = null;
+    if (data.parceiroId?.trim()) {
+      const partner = await prisma.user.findUnique({
+        where: { id: data.parceiroId.trim() },
+        select: { id: true },
+      });
+      if (partner) {
+        linkedParceiroId = partner.id;
+      }
+    }
 
     const clinic = await prisma.clinic.create({
       data: {
@@ -179,12 +348,16 @@ export async function POST(request: Request) {
         infraType: data.infraType,
         infraCostCents: data.infraCostCents,
         technicalNotes: data.technicalNotes?.trim() || null,
+        parceiroId: linkedParceiroId,
       },
     });
 
     return NextResponse.json({ clinic }, { status: 201 });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
       return NextResponse.json(
         { error: "Este subdomínio já está vinculado a outra clínica." },
         { status: 409 }

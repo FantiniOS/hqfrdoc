@@ -11,8 +11,12 @@ export default async function HqLayout({
 }) {
   const session = await getServerSession();
   if (!session) {
-    redirect("/login");
+    redirect("/login?expired=1");
   }
 
-  return <HqShell username={session.sub}>{children}</HqShell>;
+  return (
+    <HqShell username={session.name || session.sub} role={session.role}>
+      {children}
+    </HqShell>
+  );
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma, type PropostaStatus } from "@prisma/client";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { forbiddenResponse, requireApiSession } from "@/lib/auth-server";
 import { getTodaySaoPaulo, parseDateInputToUTC } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import {
@@ -11,6 +11,8 @@ import {
   FORMAS_PAGAMENTO_SETUP_MENSAL,
   inferModalidadeCobranca,
   normalizeServicosOpcionais,
+  SERVICOS_OPCIONAIS_CATALOGO,
+  type ServicoOpcionalItem,
 } from "@/lib/proposta-pricing";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +65,26 @@ const createPropostaSchema = z.object({
   observacoesComerciais: z.string().trim().max(4000).optional().nullable(),
 });
 
+function enforceCatalogPricesForPartner(
+  items: ServicoOpcionalItem[]
+): ServicoOpcionalItem[] {
+  const catalogById = new Map(SERVICOS_OPCIONAIS_CATALOGO.map((c) => [c.id, c]));
+  const result: ServicoOpcionalItem[] = [];
+  for (const item of items) {
+    const cat = catalogById.get(item.id);
+    if (!cat) continue;
+    result.push({
+      id: cat.id,
+      titulo: cat.titulo,
+      descricao: cat.descricao,
+      referenciaPreco: cat.referenciaPreco,
+      sobConsulta: cat.sobConsultaPadrao || cat.valorPadraoCents === null,
+      valorCents: cat.valorPadraoCents,
+    });
+  }
+  return result;
+}
+
 async function generateNextPropostaNumero(year: number): Promise<string> {
   const prefix = `PROP-${year}-`;
   const last = await prisma.propostaComercial.findFirst({
@@ -92,7 +114,7 @@ async function generateNextPropostaNumero(year: number): Promise<string> {
 }
 
 export async function GET(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -108,7 +130,15 @@ export async function GET(request: Request) {
       "EXPIRADA",
     ];
 
-    const where: Prisma.PropostaComercialWhereInput = {};
+    const scopeWhere: Prisma.PropostaComercialWhereInput = {};
+    if (session.role === "PARCEIRO") {
+      if (!session.uid) {
+        return forbiddenResponse("Sessão de parceiro inválida.");
+      }
+      scopeWhere.parceiroId = session.uid;
+    }
+
+    const where: Prisma.PropostaComercialWhereInput = { ...scopeWhere };
     if (
       statusParam &&
       validStatuses.includes(statusParam as PropostaStatus)
@@ -129,22 +159,32 @@ export async function GET(request: Request) {
       prisma.propostaComercial.findMany({
         where,
         include: {
+          parceiro: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
           cliente: {
             select: {
               id: true,
               name: true,
               status: true,
-              contracts: {
-                orderBy: { createdAt: "desc" },
-                take: 1,
-                select: { id: true, status: true },
-              },
+              contracts:
+                session.role === "ADMIN"
+                  ? {
+                      orderBy: { createdAt: "desc" },
+                      take: 1,
+                      select: { id: true, status: true },
+                    }
+                  : false,
             },
           },
         },
         orderBy: [{ createdAt: "desc" }],
       }),
       prisma.propostaComercial.findMany({
+        where: scopeWhere,
         select: {
           status: true,
           mensalidadeFinal: true,
@@ -204,10 +244,15 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
+    const isPartner = session.role === "PARCEIRO";
+    if (isPartner && !session.uid) {
+      return forbiddenResponse("Sessão de parceiro inválida.");
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = createPropostaSchema.safeParse(body);
 
@@ -228,12 +273,13 @@ export async function POST(request: Request) {
       ? parseDateInputToUTC(data.dataEmissao)
       : parseDateInputToUTC(today.ymd);
 
-    // Se clienteId foi informado, valida que o cliente existe
+    // Se clienteId foi informado, valida existência e posse (para PARCEIRO)
     let linkedClienteId: string | null = null;
+    let inheritedParceiroId: string | null = null;
     if (data.clienteId) {
       const existingClinic = await prisma.clinic.findUnique({
         where: { id: data.clienteId },
-        select: { id: true },
+        select: { id: true, parceiroId: true },
       });
       if (!existingClinic) {
         return NextResponse.json(
@@ -241,10 +287,20 @@ export async function POST(request: Request) {
           { status: 404 }
         );
       }
+      if (isPartner && existingClinic.parceiroId !== session.uid) {
+        return forbiddenResponse(
+          "Acesso negado. Você só pode vincular propostas às suas próprias indicações."
+        );
+      }
       linkedClienteId = existingClinic.id;
+      inheritedParceiroId = existingClinic.parceiroId;
     }
 
-    const opcionaisLimpos = normalizeServicosOpcionais(data.servicosOpcionais);
+    const rawOpcionais = normalizeServicosOpcionais(data.servicosOpcionais);
+    const opcionaisLimpos = isPartner
+      ? enforceCatalogPricesForPartner(rawOpcionais)
+      : rawOpcionais;
+
     const modalidade =
       data.modalidade ?? inferModalidadeCobranca(data.formaPagamentoSetup);
     const condicaoAbertura =
@@ -255,19 +311,28 @@ export async function POST(request: Request) {
           ? data.formaPagamentoSetup
           : FORMAS_PAGAMENTO_SETUP_ANUAL[0]
         : condicaoAbertura
-          ? data.formaPagamentoSetup || FORMA_PAGAMENTO_SETUP_ABERTURA
+          ? FORMA_PAGAMENTO_SETUP_ABERTURA
           : data.formaPagamentoSetup;
 
+    // PARCEIRO sempre usa estritamente a tabela oficial vigente (sem overrides manuais)
     const calc = calcularPropostaFRdoc({
       quantidadeMedicos: data.quantidadeMedicos,
       modalidade,
       clinicaFundadora: condicaoAbertura,
       setupFinalOverrideCents:
-        typeof data.setupFinal === "number" ? data.setupFinal : null,
+        !isPartner && typeof data.setupFinal === "number"
+          ? data.setupFinal
+          : null,
       mensalidadeFinalOverrideCents:
-        typeof data.mensalidadeFinal === "number" ? data.mensalidadeFinal : null,
+        !isPartner && typeof data.mensalidadeFinal === "number"
+          ? data.mensalidadeFinal
+          : null,
       servicosOpcionais: opcionaisLimpos,
     });
+
+    const resolvedParceiroId = isPartner
+      ? session.uid
+      : inheritedParceiroId;
 
     const year = dataEmissao.getUTCFullYear();
 
@@ -280,6 +345,7 @@ export async function POST(request: Request) {
           data: {
             numero,
             clienteId: linkedClienteId,
+            parceiroId: resolvedParceiroId,
             clinicaNome: data.clinicaNome,
             clinicaCnpj: data.clinicaCnpj?.trim() || null,
             responsavelNome: data.responsavelNome,
@@ -288,7 +354,8 @@ export async function POST(request: Request) {
             responsavelWhatsapp: data.responsavelWhatsapp?.trim() || null,
             dataEmissao,
             validadeDias: data.validadeDias,
-            status: data.status,
+            status:
+              isPartner && data.status === "ACEITA" ? "ENVIADA" : data.status,
             faixa: calc.faixa,
             quantidadeMedicos: calc.quantidadeMedicos,
             clinicaFundadora: calc.clinicaFundadora,
@@ -302,6 +369,9 @@ export async function POST(request: Request) {
             observacoesComerciais: data.observacoesComerciais?.trim() || null,
           },
           include: {
+            parceiro: {
+              select: { id: true, name: true },
+            },
             cliente: {
               select: { id: true, name: true, status: true },
             },
@@ -331,7 +401,9 @@ export async function POST(request: Request) {
       {
         proposta: {
           ...created,
-          servicosOpcionais: normalizeServicosOpcionais(created.servicosOpcionais),
+          servicosOpcionais: normalizeServicosOpcionais(
+            created.servicosOpcionais
+          ),
         },
         pdfPath: `/api/propostas/${created.id}/pdf`,
       },

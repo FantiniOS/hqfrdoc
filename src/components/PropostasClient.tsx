@@ -20,6 +20,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import type { AppUserRole } from "@/lib/auth";
 import { formatBRL, formatDateBR, getDaysDiffFromToday } from "@/lib/format";
 import {
   buildPropostaWhatsAppMessage,
@@ -63,6 +64,10 @@ export interface PropostaListItem {
     name: string;
     status: string;
   } | null;
+  parceiro?: {
+    id: string;
+    name: string;
+  } | null;
 }
 
 interface Totalizadores {
@@ -94,7 +99,19 @@ const STATUS_OPTIONS: PropostaStatus[] = [
   "EXPIRADA",
 ];
 
-export function PropostasClient() {
+const PARTNER_STATUS_OPTIONS: PropostaStatus[] = [
+  "RASCUNHO",
+  "ENVIADA",
+  "RECUSADA",
+  "EXPIRADA",
+];
+
+export function PropostasClient({
+  userRole = "ADMIN",
+}: {
+  userRole?: AppUserRole;
+}) {
+  const isPartner = userRole === "PARCEIRO";
   const router = useRouter();
   const [propostas, setPropostas] = useState<PropostaListItem[]>([]);
   const [totalizadores, setTotalizadores] = useState<Totalizadores>({
@@ -533,13 +550,18 @@ export function PropostasClient() {
 
                       {/* Clínica & Responsável */}
                       <td className="px-4 py-3 align-middle">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[13px] font-medium text-[#0F172A]">
                             {p.clinicaNome}
                           </span>
                           {!p.clienteId && (
                             <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-[#64748B]">
                               Lead
+                            </span>
+                          )}
+                          {!isPartner && p.parceiro && (
+                            <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                              {p.parceiro.name}
                             </span>
                           )}
                         </div>
@@ -637,7 +659,10 @@ export function PropostasClient() {
                           <select
                             aria-label={`Status da proposta ${p.numero}`}
                             value={p.status}
-                            disabled={updatingStatusId === p.id}
+                            disabled={
+                              updatingStatusId === p.id ||
+                              (isPartner && p.status === "ACEITA")
+                            }
                             onChange={(e) =>
                               void handleStatusChange(
                                 p,
@@ -646,7 +671,12 @@ export function PropostasClient() {
                             }
                             className={`cursor-pointer rounded-md border py-1 pr-6 pl-5 text-[11px] font-semibold outline-none transition disabled:opacity-50 ${statusMeta.badgeClass}`}
                           >
-                            {STATUS_OPTIONS.map((st) => (
+                            {(isPartner
+                              ? p.status === "ACEITA"
+                                ? STATUS_OPTIONS
+                                : PARTNER_STATUS_OPTIONS
+                              : STATUS_OPTIONS
+                            ).map((st) => (
                               <option key={st} value={st}>
                                 {PROPOSTA_STATUS_META[st].label}
                               </option>
@@ -708,7 +738,7 @@ export function PropostasClient() {
                             </a>
                           )}
 
-                          {p.status === "ACEITA" && (
+                          {!isPartner && p.status === "ACEITA" && (
                             <button
                               type="button"
                               onClick={() => void handleConvertToContract(p)}
@@ -747,7 +777,7 @@ export function PropostasClient() {
                             <Pencil className="h-3.5 w-3.5" />
                           </Link>
 
-                          {p.status === "RASCUNHO" && (
+                          {!isPartner && p.status === "RASCUNHO" && (
                             <button
                               type="button"
                               onClick={() => void handleDelete(p)}

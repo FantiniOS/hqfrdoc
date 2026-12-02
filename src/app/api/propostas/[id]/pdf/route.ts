@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/auth-server";
+import { forbiddenResponse, requireApiSession } from "@/lib/auth-server";
 import { dateToInputYMD } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import { generatePropostaPdfBytes } from "@/lib/proposta-pdf";
@@ -10,7 +10,7 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -23,6 +23,15 @@ export async function GET(
       return NextResponse.json(
         { error: "Proposta comercial não encontrada." },
         { status: 404 }
+      );
+    }
+
+    if (
+      session.role === "PARCEIRO" &&
+      (!session.uid || proposta.parceiroId !== session.uid)
+    ) {
+      return forbiddenResponse(
+        "Acesso negado. Você só pode baixar o PDF das suas próprias propostas."
       );
     }
 

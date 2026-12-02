@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { ContractClient } from "@/components/ContractClient";
-import { getServerSession } from "@/lib/auth-server";
+import { getServerSession, requireAdminPageSession } from "@/lib/auth-server";
 import { buildContractPayload } from "@/lib/contract";
 import { getOrCreateSettings } from "@/lib/hq-data";
 import { prisma } from "@/lib/prisma";
@@ -14,7 +14,7 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const session = await getServerSession();
-  if (!session) {
+  if (!session || session.role !== "ADMIN") {
     return { title: "Contrato — FRdoc HQ" };
   }
 
@@ -34,10 +34,7 @@ export default async function ClinicContractPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession();
-  if (!session) {
-    redirect("/login");
-  }
+  await requireAdminPageSession();
 
   const { id } = await params;
 

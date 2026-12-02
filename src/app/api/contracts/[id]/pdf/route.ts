@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import { generateContractPdfBytes } from "@/lib/contract-pdf";
 import { prisma } from "@/lib/prisma";
 
@@ -9,7 +9,7 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

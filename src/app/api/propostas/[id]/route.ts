@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import {
+  forbiddenResponse,
+  requireAdminApiSession,
+  requireApiSession,
+} from "@/lib/auth-server";
 import { parseDateInputToUTC } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import {
@@ -10,6 +14,8 @@ import {
   FORMAS_PAGAMENTO_SETUP_ANUAL,
   inferModalidadeCobranca,
   normalizeServicosOpcionais,
+  SERVICOS_OPCIONAIS_CATALOGO,
+  type ServicoOpcionalItem,
 } from "@/lib/proposta-pricing";
 
 export const dynamic = "force-dynamic";
@@ -53,11 +59,31 @@ const patchPropostaSchema = z.object({
   observacoesComerciais: z.string().trim().max(4000).optional().nullable(),
 });
 
+function enforceCatalogPricesForPartner(
+  items: ServicoOpcionalItem[]
+): ServicoOpcionalItem[] {
+  const catalogById = new Map(SERVICOS_OPCIONAIS_CATALOGO.map((c) => [c.id, c]));
+  const result: ServicoOpcionalItem[] = [];
+  for (const item of items) {
+    const cat = catalogById.get(item.id);
+    if (!cat) continue;
+    result.push({
+      id: cat.id,
+      titulo: cat.titulo,
+      descricao: cat.descricao,
+      referenciaPreco: cat.referenciaPreco,
+      sobConsulta: cat.sobConsultaPadrao || cat.valorPadraoCents === null,
+      valorCents: cat.valorPadraoCents,
+    });
+  }
+  return result;
+}
+
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -65,6 +91,9 @@ export async function GET(
     const proposta = await prisma.propostaComercial.findUnique({
       where: { id },
       include: {
+        parceiro: {
+          select: { id: true, name: true },
+        },
         cliente: {
           select: {
             id: true,
@@ -83,6 +112,15 @@ export async function GET(
       return NextResponse.json(
         { error: "Proposta comercial não encontrada." },
         { status: 404 }
+      );
+    }
+
+    if (
+      session.role === "PARCEIRO" &&
+      (!session.uid || proposta.parceiroId !== session.uid)
+    ) {
+      return forbiddenResponse(
+        "Acesso negado. Você só pode visualizar suas próprias propostas."
       );
     }
 
@@ -110,10 +148,11 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
+    const isPartner = session.role === "PARCEIRO";
     const { id } = await params;
     const existing = await prisma.propostaComercial.findUnique({
       where: { id },
@@ -123,6 +162,12 @@ export async function PATCH(
       return NextResponse.json(
         { error: "Proposta comercial não encontrada." },
         { status: 404 }
+      );
+    }
+
+    if (isPartner && (!session.uid || existing.parceiroId !== session.uid)) {
+      return forbiddenResponse(
+        "Acesso negado. Você só pode editar suas próprias propostas."
       );
     }
 
@@ -141,7 +186,6 @@ export async function PATCH(
 
     const data = parsed.data;
 
-    // Atualização rápida apenas de status ou campos não financeiros preserva integralmente valores legados salvos
     const nextMedicos = data.quantidadeMedicos ?? existing.quantidadeMedicos;
     const nextFormaRaw = data.formaPagamentoSetup ?? existing.formaPagamentoSetup;
     const nextModalidade =
@@ -152,10 +196,14 @@ export async function PATCH(
         : data.clinicaFundadora !== undefined
           ? data.clinicaFundadora
           : existing.clinicaFundadora;
-    const nextOpcionais =
+
+    const rawNextOpcionais =
       data.servicosOpcionais !== undefined
         ? normalizeServicosOpcionais(data.servicosOpcionais)
         : normalizeServicosOpcionais(existing.servicosOpcionais);
+    const nextOpcionais = isPartner
+      ? enforceCatalogPricesForPartner(rawNextOpcionais)
+      : rawNextOpcionais;
 
     const pricingChanged =
       data.quantidadeMedicos !== undefined ||
@@ -170,19 +218,22 @@ export async function PATCH(
         ? inferModalidadeCobranca(nextFormaRaw) === "ANUAL"
           ? nextFormaRaw
           : FORMAS_PAGAMENTO_SETUP_ANUAL[0]
-        : nextFundadora && data.clinicaFundadora !== undefined && !data.formaPagamentoSetup
+        : nextFundadora
           ? FORMA_PAGAMENTO_SETUP_ABERTURA
           : nextFormaRaw;
 
+    // PARCEIRO sempre aplica tabela oficial sem overrides manuais
     const calc = pricingChanged
       ? calcularPropostaFRdoc({
           quantidadeMedicos: nextMedicos,
           modalidade: nextModalidade,
           clinicaFundadora: nextFundadora,
           setupFinalOverrideCents:
-            data.setupFinal !== undefined ? data.setupFinal : null,
+            !isPartner && data.setupFinal !== undefined ? data.setupFinal : null,
           mensalidadeFinalOverrideCents:
-            data.mensalidadeFinal !== undefined ? data.mensalidadeFinal : null,
+            !isPartner && data.mensalidadeFinal !== undefined
+              ? data.mensalidadeFinal
+              : null,
           servicosOpcionais: nextOpcionais,
         })
       : null;
@@ -194,7 +245,7 @@ export async function PATCH(
       } else {
         const clinicExists = await prisma.clinic.findUnique({
           where: { id: data.clienteId },
-          select: { id: true },
+          select: { id: true, parceiroId: true },
         });
         if (!clinicExists) {
           return NextResponse.json(
@@ -202,9 +253,19 @@ export async function PATCH(
             { status: 404 }
           );
         }
+        if (isPartner && clinicExists.parceiroId !== session.uid) {
+          return forbiddenResponse(
+            "Acesso negado. Você só pode vincular propostas às suas próprias indicações."
+          );
+        }
         nextClienteId = clinicExists.id;
       }
     }
+
+    const nextStatus =
+      isPartner && data.status === "ACEITA"
+        ? existing.status
+        : (data.status ?? existing.status);
 
     const updated = await prisma.propostaComercial.update({
       where: { id },
@@ -232,7 +293,7 @@ export async function PATCH(
           ? parseDateInputToUTC(data.dataEmissao)
           : existing.dataEmissao,
         validadeDias: data.validadeDias ?? existing.validadeDias,
-        status: data.status ?? existing.status,
+        status: nextStatus,
         faixa: calc ? calc.faixa : existing.faixa,
         quantidadeMedicos: calc
           ? calc.quantidadeMedicos
@@ -259,6 +320,9 @@ export async function PATCH(
             : existing.observacoesComerciais,
       },
       include: {
+        parceiro: {
+          select: { id: true, name: true },
+        },
         cliente: {
           select: { id: true, name: true, status: true },
         },
@@ -268,7 +332,9 @@ export async function PATCH(
     return NextResponse.json({
       proposta: {
         ...updated,
-        servicosOpcionais: normalizeServicosOpcionais(updated.servicosOpcionais),
+        servicosOpcionais: normalizeServicosOpcionais(
+          updated.servicosOpcionais
+        ),
       },
     });
   } catch (err) {
@@ -284,7 +350,7 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

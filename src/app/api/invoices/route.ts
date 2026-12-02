@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import {
   ensureMonthlyInvoicesForCompetence,
   generateCryptoHexToken,
@@ -36,7 +36,7 @@ const createInvoiceSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -150,7 +150,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

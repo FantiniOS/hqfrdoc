@@ -67,7 +67,21 @@ export interface ClinicRecord {
   infraType: InfraType;
   infraCostCents: number;
   technicalNotes: string | null;
+  parceiroId?: string | null;
+  parceiro?: {
+    id: string;
+    name: string;
+    email: string;
+    ativo: boolean;
+  } | null;
   contracts?: LatestContractSummary[];
+}
+
+export interface PartnerOption {
+  id: string;
+  name: string;
+  email: string;
+  ativo: boolean;
 }
 
 interface QsaPartner {
@@ -76,6 +90,7 @@ interface QsaPartner {
 }
 
 const STATUS_OPTIONS: ClinicStatus[] = [
+  "PRE_CADASTRO",
   "ACTIVE",
   "ONBOARDING",
   "DELINQUENT",
@@ -100,12 +115,14 @@ const INFRA_OPTIONS: InfraType[] = [
 export function ClinicModal({
   open,
   clinic,
+  partners: partnerOptions = [],
   defaultFidelityMonths = 12,
   onClose,
   onSaved,
 }: {
   open: boolean;
   clinic: ClinicRecord | null;
+  partners?: PartnerOption[];
   defaultFidelityMonths?: number;
   onClose: () => void;
   onSaved: () => void;
@@ -148,6 +165,7 @@ export function ClinicModal({
   const [infraType, setInfraType] = useState<InfraType>("ORACLE_ALWAYS_FREE");
   const [infraCostInput, setInfraCostInput] = useState("0,00");
   const [technicalNotes, setTechnicalNotes] = useState("");
+  const [parceiroId, setParceiroId] = useState<string>("");
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -193,6 +211,7 @@ export function ClinicModal({
       setInfraType(clinic.infraType);
       setInfraCostInput(centsToReaisString(clinic.infraCostCents));
       setTechnicalNotes(clinic.technicalNotes ?? "");
+      setParceiroId(clinic.parceiroId ?? "");
     } else {
       const todayYmd = getTodaySaoPaulo().ymd;
       const nextYearYmd = dateToInputYMD(addOneYearUTC(parseDateInputToUTC(todayYmd)));
@@ -225,6 +244,7 @@ export function ClinicModal({
       setInfraType("ORACLE_ALWAYS_FREE");
       setInfraCostInput("0,00");
       setTechnicalNotes("");
+      setParceiroId("");
     }
   }, [open, clinic, defaultFidelityMonths]);
 
@@ -370,6 +390,7 @@ export function ClinicModal({
       infraType,
       infraCostCents: parseBRLToCents(infraCostInput),
       technicalNotes: technicalNotes || null,
+      parceiroId: parceiroId || null,
     };
 
     try {
@@ -538,6 +559,25 @@ export function ClinicModal({
                 {STATUS_OPTIONS.map((st) => (
                   <option key={st} value={st}>
                     {CLINIC_STATUS_META[st].label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                Origem / Parceiro Indicador
+              </label>
+              <select
+                value={parceiroId}
+                onChange={(e) => setParceiroId(e.target.value)}
+                className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
+              >
+                <option value="">Venda Direta (sem parceiro indicador)</option>
+                {partnerOptions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    Parceiro: {p.name} ({p.email})
+                    {!p.ativo ? " [Inativo]" : ""}
                   </option>
                 ))}
               </select>

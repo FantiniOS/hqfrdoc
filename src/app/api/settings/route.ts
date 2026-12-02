@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import { getOrCreateSettings } from "@/lib/hq-data";
 import { prisma } from "@/lib/prisma";
 
@@ -37,7 +37,7 @@ const settingsSchema = z.object({
 });
 
 export async function GET() {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -56,7 +56,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

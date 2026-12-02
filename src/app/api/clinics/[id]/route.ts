@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import {
+  forbiddenResponse,
+  requireAdminApiSession,
+  requireApiSession,
+} from "@/lib/auth-server";
 import { normalizeSubdomain, parseDateInputToUTC } from "@/lib/format";
 import { calculateOfficialPricing } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +15,7 @@ const optionalPositiveInt = z.preprocess(
   z.number().int().min(1).max(60).nullable()
 );
 
-const clinicUpdateSchema = z.object({
+const adminClinicUpdateSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome da clínica."),
   legalName: z.string().trim().max(200).optional().nullable(),
   cnpj: z.string().trim().max(32).optional().nullable(),
@@ -28,7 +32,14 @@ const clinicUpdateSchema = z.object({
     .optional()
     .nullable(),
   subdomain: z.string().trim().optional().nullable(),
-  status: z.enum(["ACTIVE", "ONBOARDING", "DELINQUENT", "PAUSED", "CANCELED"]),
+  status: z.enum([
+    "PRE_CADASTRO",
+    "ACTIVE",
+    "ONBOARDING",
+    "DELINQUENT",
+    "PAUSED",
+    "CANCELED",
+  ]),
   activeDoctors: z.coerce.number().int().min(1).max(500),
   planTier: z.enum(["SMALL", "MEDIUM", "LARGE", "ENTERPRISE"]).optional(),
   isFounder: z.boolean().default(false),
@@ -41,32 +52,187 @@ const clinicUpdateSchema = z.object({
   contractStartDate: z.string().optional().nullable(),
   fidelityMonths: optionalPositiveInt.optional(),
   contractStatus: z.enum(["DRAFT", "SENT", "SIGNED"]).default("DRAFT"),
-  infraType: z.enum(["ORACLE_ALWAYS_FREE", "ORACLE_DEDICATED_VM", "PAID_DEDICATED_DB"]),
+  infraType: z.enum([
+    "ORACLE_ALWAYS_FREE",
+    "ORACLE_DEDICATED_VM",
+    "PAID_DEDICATED_DB",
+  ]),
   infraCostCents: z.coerce.number().int().min(0),
   technicalNotes: z.string().trim().optional().nullable(),
+  parceiroId: z.string().trim().optional().nullable(),
+});
+
+const partnerClinicUpdateSchema = z.object({
+  name: z.string().trim().min(2, "Informe o nome da clínica."),
+  cnpj: z.string().trim().max(32).optional().nullable(),
+  responsibleName: z.string().trim().min(2, "Informe o médico responsável."),
+  whatsapp: z.string().trim().min(8, "Informe o WhatsApp de contato."),
+  email: z
+    .string()
+    .trim()
+    .email("Informe um e-mail válido.")
+    .or(z.literal(""))
+    .optional()
+    .nullable(),
+  activeDoctors: z.coerce.number().int().min(1).max(500),
+  technicalNotes: z.string().trim().max(2000).optional().nullable(),
 });
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { session, errorResponse } = await requireApiSession();
   if (errorResponse) return errorResponse;
 
   try {
     const { id } = await params;
     const body = await request.json().catch(() => null);
-    const parsed = clinicUpdateSchema.safeParse(body);
 
+    // =========================================================================
+    // FLUXO PARCEIRO: só edita própria indicação enquanto estiver em PRE_CADASTRO
+    // =========================================================================
+    if (session.role === "PARCEIRO") {
+      if (!session.uid) {
+        return forbiddenResponse("Sessão de parceiro inválida.");
+      }
+
+      const existing = await prisma.clinic.findUnique({
+        where: { id },
+        select: { id: true, parceiroId: true, status: true },
+      });
+
+      if (!existing || existing.parceiroId !== session.uid) {
+        return forbiddenResponse(
+          "Acesso negado. Você só pode acessar suas próprias indicações."
+        );
+      }
+
+      if (existing.status !== "PRE_CADASTRO") {
+        return forbiddenResponse(
+          "Apenas indicações em Pré-cadastro podem ser editadas pelo parceiro."
+        );
+      }
+
+      const parsed = partnerClinicUpdateSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json(
+          {
+            error:
+              parsed.error.issues[0]?.message ?? "Dados da indicação inválidos.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const data = parsed.data;
+      const official = calculateOfficialPricing(data.activeDoctors);
+
+      const clinic = await prisma.clinic.update({
+        where: { id },
+        data: {
+          name: data.name,
+          cnpj: data.cnpj?.trim() || null,
+          responsibleName: data.responsibleName,
+          whatsapp: data.whatsapp,
+          email: data.email?.trim() || null,
+          activeDoctors: data.activeDoctors,
+          planTier: official.tier,
+          setupFee: Number((official.setupFeeCents / 100).toFixed(2)),
+          setupFeeCents: official.setupFeeCents,
+          monthlyFeeCents: official.monthlyFeeCents,
+          technicalNotes: data.technicalNotes?.trim() || null,
+          // Garantias de servidor: nunca muda status nem dono
+          status: "PRE_CADASTRO",
+          parceiroId: session.uid,
+        },
+      });
+
+      return NextResponse.json({ clinic });
+    }
+
+    // =========================================================================
+    // FLUXO ADMIN: atualização completa (incluindo aprovação de PRE_CADASTRO)
+    // =========================================================================
+    if (
+      body &&
+      typeof body === "object" &&
+      "quickAction" in body &&
+      body.quickAction === "APPROVE_PROVISIONED"
+    ) {
+      const quickParsed = z
+        .object({
+          quickAction: z.literal("APPROVE_PROVISIONED"),
+          subdomain: z.string().trim().optional().nullable(),
+        })
+        .safeParse(body);
+
+      if (!quickParsed.success) {
+        return NextResponse.json(
+          { error: "Dados de aprovação inválidos." },
+          { status: 400 }
+        );
+      }
+
+      const existingClinic = await prisma.clinic.findUnique({
+        where: { id },
+        select: { id: true, status: true, subdomain: true },
+      });
+
+      if (!existingClinic) {
+        return NextResponse.json(
+          { error: "Clínica não encontrada." },
+          { status: 404 }
+        );
+      }
+
+      const updateData: { status?: "ACTIVE"; subdomain?: string | null } = {};
+      if (existingClinic.status === "PRE_CADASTRO") {
+        updateData.status = "ACTIVE";
+      }
+      if (!existingClinic.subdomain && quickParsed.data.subdomain) {
+        updateData.subdomain = normalizeSubdomain(quickParsed.data.subdomain);
+      }
+
+      if (Object.keys(updateData).length === 0) {
+        return NextResponse.json({ clinic: existingClinic });
+      }
+
+      const clinic = await prisma.clinic.update({
+        where: { id },
+        data: updateData,
+      });
+
+      return NextResponse.json({ clinic });
+    }
+
+    const parsed = adminClinicUpdateSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Dados da clínica inválidos." },
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Dados da clínica inválidos.",
+        },
         { status: 400 }
       );
     }
 
     const data = parsed.data;
     const official = calculateOfficialPricing(data.activeDoctors);
+
+    let parceiroUpdate: { parceiroId: string | null } | Record<string, never> =
+      {};
+    if (data.parceiroId !== undefined) {
+      if (!data.parceiroId || !data.parceiroId.trim()) {
+        parceiroUpdate = { parceiroId: null };
+      } else {
+        const partner = await prisma.user.findUnique({
+          where: { id: data.parceiroId.trim() },
+          select: { id: true },
+        });
+        parceiroUpdate = { parceiroId: partner ? partner.id : null };
+      }
+    }
 
     const clinic = await prisma.clinic.update({
       where: { id },
@@ -102,6 +268,7 @@ export async function PATCH(
         infraType: data.infraType,
         infraCostCents: data.infraCostCents,
         technicalNotes: data.technicalNotes?.trim() || null,
+        ...parceiroUpdate,
       },
     });
 
@@ -133,7 +300,7 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -141,8 +308,14 @@ export async function DELETE(
     await prisma.clinic.delete({ where: { id } });
     return NextResponse.json({ ok: true });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
-      return NextResponse.json({ error: "Clínica não encontrada." }, { status: 404 });
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2025"
+    ) {
+      return NextResponse.json(
+        { error: "Clínica não encontrada." },
+        { status: 404 }
+      );
     }
     console.error("[api/clinics/[id] DELETE] Erro:", err);
     return NextResponse.json(

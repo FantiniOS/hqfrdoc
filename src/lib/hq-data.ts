@@ -82,7 +82,7 @@ export async function getDashboardData(competenceInput?: string) {
   const activeDoctorsTotal = activeClinics.reduce((sum, c) => sum + c.activeDoctors, 0);
 
   const clinicInfraCents = clinics
-    .filter((c) => c.status !== "CANCELED")
+    .filter((c) => c.status !== "CANCELED" && c.status !== "PRE_CADASTRO")
     .reduce((sum, c) => sum + c.infraCostCents, 0);
 
   const fixedCostsCents = fixedCosts.reduce((sum, f) => sum + f.monthlyAmountCents, 0);

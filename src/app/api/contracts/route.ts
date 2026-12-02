@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import { buildContractPayload, generateContractToken } from "@/lib/contract";
 import { parseDateInputToUTC } from "@/lib/format";
 import { getOrCreateSettings } from "@/lib/hq-data";
@@ -16,7 +16,7 @@ const generateContractSchema = z.object({
 });
 
 export async function GET(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -54,7 +54,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

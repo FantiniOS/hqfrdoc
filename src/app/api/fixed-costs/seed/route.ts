@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import { prisma } from "@/lib/prisma";
 
 const SUGGESTED_FIXED_COSTS = [
@@ -30,7 +30,7 @@ const SUGGESTED_FIXED_COSTS = [
 ];
 
 export async function POST() {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {

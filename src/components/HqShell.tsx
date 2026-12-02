@@ -6,31 +6,49 @@ import { useState } from "react";
 import {
   Building2,
   FileText,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   LogOut,
+  Percent,
   Receipt,
   Settings,
+  Users,
 } from "lucide-react";
+import type { AppUserRole } from "@/lib/auth";
 
-const NAV_ITEMS = [
+const ADMIN_NAV_ITEMS = [
   { href: "/", label: "Visão Geral", icon: LayoutDashboard },
   { href: "/clinicas", label: "Clínicas", icon: Building2 },
   { href: "/propostas", label: "Propostas", icon: FileText },
   { href: "/financeiro", label: "Financeiro", icon: Receipt },
+  { href: "/parceiros", label: "Usuários / Parceiros", icon: Users },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
+] as const;
+
+const PARTNER_NAV_ITEMS = [
+  { href: "/parceiro/indicacoes", label: "Minhas Indicações", icon: Building2 },
+  { href: "/propostas", label: "Gerador de Propostas", icon: FileText },
+  { href: "/parceiro/comissoes", label: "Comissões (15%)", icon: Percent },
+  { href: "/parceiro/senha", label: "Minha Senha", icon: KeyRound },
 ] as const;
 
 export function HqShell({
   username,
+  role,
   children,
 }: {
   username: string;
+  role: AppUserRole;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
+
+  const isPartner = role === "PARCEIRO";
+  const navItems = isPartner ? PARTNER_NAV_ITEMS : ADMIN_NAV_ITEMS;
+  const homeHref = isPartner ? "/parceiro/indicacoes" : "/";
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -48,9 +66,11 @@ export function HqShell({
       return pathname.startsWith("/clinicas") || pathname.startsWith("/clinics");
     }
     if (href === "/financeiro") {
-      return pathname.startsWith("/financeiro") || pathname.startsWith("/pagamentos");
+      return (
+        pathname.startsWith("/financeiro") || pathname.startsWith("/pagamentos")
+      );
     }
-    return pathname.startsWith(href);
+    return pathname === href || pathname.startsWith(`${href}/`);
   }
 
   return (
@@ -58,7 +78,7 @@ export function HqShell({
       {/* Navegação Lateral Enxuta (Desktop) */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-[#E2E8F0] bg-white md:flex">
         <div className="flex h-14 items-center border-b border-[#E2E8F0] px-5">
-          <Link href="/" className="flex items-center gap-2">
+          <Link href={homeHref} className="flex items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/frdoc-logo.png"
@@ -66,13 +86,13 @@ export function HqShell({
               className="h-6 w-auto object-contain"
             />
             <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#059669]">
-              HQ
+              {isPartner ? "PARCEIRO" : "HQ"}
             </span>
           </Link>
         </div>
 
         <nav aria-label="Menu principal" className="flex-1 space-y-0.5 px-3 py-4">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const active = isItemActive(item.href);
             const Icon = item.icon;
             return (
@@ -86,28 +106,30 @@ export function HqShell({
                 }`}
               >
                 <Icon
-                  className={`h-4 w-4 ${
+                  className={`h-4 w-4 shrink-0 ${
                     active ? "text-[#059669]" : "text-slate-400"
                   }`}
                 />
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </Link>
             );
           })}
         </nav>
 
         <div className="border-t border-[#E2E8F0] p-3">
-          <div className="flex items-center justify-between rounded-lg px-2 py-1.5">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" />
-              <span className="font-medium text-[#0F172A]">{username}</span>
+          <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5">
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#059669]" />
+              <span className="truncate font-medium text-[#0F172A]">
+                {username}
+              </span>
             </div>
             <button
               type="button"
               onClick={() => void handleLogout()}
               disabled={loggingOut}
               title="Encerrar sessão"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#64748B] transition hover:bg-slate-100 hover:text-[#0F172A] disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-[#64748B] transition hover:bg-slate-100 hover:text-[#0F172A] disabled:opacity-50"
             >
               {loggingOut ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -125,7 +147,7 @@ export function HqShell({
         {/* Barra Mobile Compacta */}
         <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-sm md:hidden">
           <div className="flex h-13 items-center justify-between px-4">
-            <Link href="/" className="flex items-center gap-2">
+            <Link href={homeHref} className="flex items-center gap-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/frdoc-logo.png"
@@ -133,7 +155,7 @@ export function HqShell({
                 className="h-6 w-auto object-contain"
               />
               <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-[#059669]">
-                HQ
+                {isPartner ? "PARCEIRO" : "HQ"}
               </span>
             </Link>
             <button
@@ -145,20 +167,26 @@ export function HqShell({
               Sair
             </button>
           </div>
-          <nav className="grid grid-cols-5 border-t border-[#E2E8F0] px-2 py-1.5">
-            {NAV_ITEMS.map((item) => {
+          <nav
+            className={`grid border-t border-[#E2E8F0] px-2 py-1.5 ${
+              isPartner ? "grid-cols-4" : "grid-cols-6"
+            }`}
+          >
+            {navItems.map((item) => {
               const active = isItemActive(item.href);
               const Icon = item.icon;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex flex-col items-center gap-0.5 rounded-md py-1 text-[11px] font-medium ${
+                  className={`flex flex-col items-center gap-0.5 rounded-md py-1 text-[10px] font-medium ${
                     active ? "text-[#059669]" : "text-[#64748B]"
                   }`}
                 >
                   <Icon className="h-4 w-4" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="max-w-full truncate px-0.5">
+                    {item.label}
+                  </span>
                 </Link>
               );
             })}

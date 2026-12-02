@@ -28,7 +28,11 @@ import {
   Trash2,
   WifiOff,
 } from "lucide-react";
-import { ClinicModal, type ClinicRecord } from "@/components/ClinicModal";
+import {
+  ClinicModal,
+  type ClinicRecord,
+  type PartnerOption,
+} from "@/components/ClinicModal";
 import {
   ProvisionClinicModal,
   sanitizeSubdomainToSlug,
@@ -58,6 +62,7 @@ type ClinicsSubTab = "comercial" | "plataforma";
 
 const STATUS_FILTERS: Array<{ value: "ALL" | ClinicStatus; label: string }> = [
   { value: "ALL", label: "Todas" },
+  { value: "PRE_CADASTRO", label: "Pré-cadastro" },
   { value: "ACTIVE", label: "Ativas" },
   { value: "ONBOARDING", label: "Implantação" },
   { value: "DELINQUENT", label: "Inadimplentes" },
@@ -76,6 +81,7 @@ export function ClinicsClient() {
 
   // Estado do Cadastro Comercial (Supabase HQ)
   const [clinics, setClinics] = useState<ClinicRecord[]>([]);
+  const [partners, setPartners] = useState<PartnerOption[]>([]);
   const [defaultFidelityMonths, setDefaultFidelityMonths] = useState(12);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +121,9 @@ export function ClinicsClient() {
       }
       const json = await res.json();
       setClinics(json.clinics ?? []);
+      if (Array.isArray(json.partners)) {
+        setPartners(json.partners);
+      }
       if (typeof json.defaultFidelityMonths === "number") {
         setDefaultFidelityMonths(json.defaultFidelityMonths);
       }
@@ -203,7 +212,8 @@ export function ClinicsClient() {
         (c.legalName ?? "").toLowerCase().includes(q) ||
         c.responsibleName.toLowerCase().includes(q) ||
         (c.subdomain ?? "").toLowerCase().includes(q) ||
-        (c.cnpj ?? "").toLowerCase().includes(q)
+        (c.cnpj ?? "").toLowerCase().includes(q) ||
+        (c.parceiro?.name ?? "venda direta").toLowerCase().includes(q)
       );
     });
   }, [clinics, search, statusFilter]);
@@ -224,7 +234,7 @@ export function ClinicsClient() {
     const active = clinics.filter((c) => c.status === "ACTIVE");
     const mrrCents = active.reduce((s, c) => s + c.monthlyFeeCents, 0);
     const infraCents = clinics
-      .filter((c) => c.status !== "CANCELED")
+      .filter((c) => c.status !== "CANCELED" && c.status !== "PRE_CADASTRO")
       .reduce((s, c) => s + c.infraCostCents, 0);
     return {
       total: clinics.length,
@@ -245,6 +255,32 @@ export function ClinicsClient() {
       return next;
     });
     void loadTenants();
+  }
+
+  async function handleClinicProvisioned(updated: PlatformTenant) {
+    handleTenantUpsert(updated);
+    const seed = provisionSeedClinic;
+    if (!seed) return;
+
+    const needsActivation = seed.status === "PRE_CADASTRO";
+    const needsSubdomain = !seed.subdomain?.trim() && Boolean(updated.slug?.trim());
+    if (!needsActivation && !needsSubdomain) return;
+
+    try {
+      const res = await fetch(`/api/clinics/${seed.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          quickAction: "APPROVE_PROVISIONED",
+          subdomain: updated.slug.trim().toLowerCase(),
+        }),
+      });
+      if (res.ok) {
+        await loadClinics();
+      }
+    } catch {
+      // Ambiente já foi provisionado; o Admin ainda pode ajustar o cadastro comercial manualmente.
+    }
   }
 
   async function handleGenerateOrOpenContract(clinic: ClinicRecord) {
@@ -548,10 +584,11 @@ export function ClinicsClient() {
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1060px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[1160px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
                     <th className="px-4 py-2.5">Clínica</th>
+                    <th className="px-4 py-2.5">Origem</th>
                     <th className="px-4 py-2.5">Responsável</th>
                     <th className="px-4 py-2.5">Plano & Mensalidade</th>
                     <th className="px-4 py-2.5">Infraestrutura & Ambiente</th>
@@ -563,14 +600,14 @@ export function ClinicsClient() {
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {loading ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-xs text-[#64748B]">
+                      <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#64748B]">
                         <Loader2 className="mr-2 inline h-4 w-4 animate-spin text-[#059669]" />
                         Carregando clínicas...
                       </td>
                     </tr>
                   ) : filteredClinics.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-xs text-[#64748B]">
+                      <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#64748B]">
                         Nenhuma clínica encontrada.
                       </td>
                     </tr>
@@ -634,6 +671,19 @@ export function ClinicsClient() {
                               <p className="mt-0.5 font-mono-num text-[11px] text-[#64748B]">
                                 {clinic.cnpj || "Sem subdomínio"}
                               </p>
+                            )}
+                          </td>
+
+                          {/* Origem (Venda Direta ou Parceiro Indicador) */}
+                          <td className="px-4 py-3 align-middle">
+                            {clinic.parceiro ? (
+                              <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                                {clinic.parceiro.name}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
+                                Venda Direta
+                              </span>
                             )}
                           </td>
 
@@ -720,7 +770,9 @@ export function ClinicsClient() {
                                   className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#059669] transition hover:bg-emerald-100"
                                 >
                                   <Rocket className="h-3 w-3" />
-                                  Provisionar Ambiente
+                                  {clinic.status === "PRE_CADASTRO"
+                                    ? "Aprovar e Provisionar"
+                                    : "Provisionar Ambiente"}
                                 </button>
                               )}
                             </div>
@@ -1076,6 +1128,7 @@ export function ClinicsClient() {
       <ClinicModal
         open={drawerOpen}
         clinic={editingClinic}
+        partners={partners}
         defaultFidelityMonths={defaultFidelityMonths}
         onClose={() => setDrawerOpen(false)}
         onSaved={() => void loadClinics()}
@@ -1089,7 +1142,7 @@ export function ClinicsClient() {
           setProvisionOpen(false);
           setProvisionSeedClinic(null);
         }}
-        onProvisioned={handleTenantUpsert}
+        onProvisioned={(tenant) => void handleClinicProvisioned(tenant)}
       />
 
       {/* Modais de Status e Identidade do Tenant */}

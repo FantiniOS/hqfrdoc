@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireApiSession } from "@/lib/auth-server";
+import { requireAdminApiSession } from "@/lib/auth-server";
 import { buildContractPayload, generateContractToken } from "@/lib/contract";
 import { addOneYearUTC, getTodaySaoPaulo, parseDateInputToUTC } from "@/lib/format";
 import { getOrCreateSettings } from "@/lib/hq-data";
@@ -22,7 +22,7 @@ export async function POST(
   _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { errorResponse } = await requireApiSession();
+  const { errorResponse } = await requireAdminApiSession();
   if (errorResponse) return errorResponse;
 
   try {
@@ -107,6 +107,7 @@ export async function POST(
           infraType: "ORACLE_ALWAYS_FREE",
           infraCostCents: 0,
           technicalNotes: `Originada da Proposta Comercial ${proposta.numero}.`,
+          parceiroId: proposta.parceiroId ?? null,
         },
       });
 
