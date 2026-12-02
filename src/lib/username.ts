@@ -60,11 +60,13 @@ export function isValidUsername(username: string): boolean {
 export function buildPartnerWhatsAppInvite(params: {
   name: string;
   username: string;
-  password: string;
+  password?: string | null;
 }): string {
   const nome = params.name.trim();
   const username = params.username.trim();
-  const senha = params.password;
+  const senhaLine = params.password
+    ? `🔑 *Senha inicial:* ${params.password}`
+    : "🔑 *Senha:* (utilize a senha informada anteriormente ou solicite uma nova)";
 
   return [
     `Olá, ${nome}! Tudo bem?`,
@@ -73,7 +75,7 @@ export function buildPartnerWhatsAppInvite(params: {
     "",
     "🔗 *Acesso:* https://hq.frdoc.com.br",
     `👤 *Usuário:* ${username}`,
-    `🔑 *Senha inicial:* ${senha}`,
+    senhaLine,
     "",
     "Por lá você acompanha tudo de forma simples e transparente:",
     "• *Minhas Indicações:* clique em 'Nova Indicação' para cadastrar os dados da clínica e deixar o contato oficialmente vinculado ao seu nome.",

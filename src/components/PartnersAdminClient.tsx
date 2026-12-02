@@ -15,7 +15,6 @@ import {
   Search,
   Shield,
   Users,
-  X,
 } from "lucide-react";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { formatBRL, formatDateBR } from "@/lib/format";
@@ -43,10 +42,10 @@ interface ManagedUserRow {
 }
 
 interface InviteModalState {
-  mode: "created" | "reset";
+  mode: "created" | "reset" | "resend";
   name: string;
   username: string;
-  password: string;
+  password: string | null;
 }
 
 function generateStrongPassword(length = 10): string {
@@ -288,9 +287,19 @@ export function PartnersAdminClient() {
     }
   }
 
+  function openResendInviteModal(user: ManagedUserRow) {
+    setCopiedInvite(false);
+    setInviteModal({
+      mode: "resend",
+      name: user.name,
+      username: user.username,
+      password: null,
+    });
+  }
+
   function openResetDrawer(user: ManagedUserRow) {
     setResetTarget(user);
-    setResetPassword(generateStrongPassword(10));
+    setResetPassword(generateStrongPassword(12));
     setResetError(null);
   }
 
@@ -463,7 +472,7 @@ export function PartnersAdminClient() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[1060px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
                 <th className="px-4 py-2.5">Nome / Usuário</th>
@@ -565,14 +574,33 @@ export function PartnersAdminClient() {
                     </td>
 
                     <td className="px-4 py-3 text-right align-middle">
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {u.role === "PARCEIRO" && (
+                          <button
+                            type="button"
+                            onClick={() => openResendInviteModal(u)}
+                            title="Abrir mensagem de convite para WhatsApp sem alterar a senha"
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-[#059669] transition hover:bg-emerald-100"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            Convite WhatsApp
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => openResetDrawer(u)}
+                          title={
+                            u.role === "PARCEIRO"
+                              ? "Gerar ou definir nova senha com hash seguro e abrir mensagem completa no WhatsApp"
+                              : "Redefinir senha do usuário"
+                          }
                           className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
                         >
                           <KeyRound className="h-3 w-3 text-[#64748B]" />
-                          Redefinir Senha
+                          {u.role === "PARCEIRO"
+                            ? "Redefinir senha e WhatsApp"
+                            : "Redefinir Senha"}
                         </button>
 
                         <button
@@ -726,11 +754,15 @@ export function PartnersAdminClient() {
         </form>
       </SlideOverDrawer>
 
-      {/* Drawer: Redefinir Senha */}
+      {/* Drawer: Redefinir Senha e Enviar WhatsApp */}
       <SlideOverDrawer
         open={Boolean(resetTarget)}
-        title={`Redefinir Senha — ${resetTarget?.name ?? ""}`}
-        subtitle={resetTarget ? `@${resetTarget.username}` : ""}
+        title={`Redefinir senha e WhatsApp — ${resetTarget?.name ?? ""}`}
+        subtitle={
+          resetTarget
+            ? `@${resetTarget.username} · Salva apenas com hash seguro (scrypt)`
+            : ""
+        }
         widthClass="max-w-md"
         onClose={() => setResetTarget(null)}
         footer={
@@ -749,7 +781,7 @@ export function PartnersAdminClient() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
             >
               {resetting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Salvar e Gerar Mensagem
+              Salvar senha e abrir WhatsApp
             </button>
           </div>
         }
@@ -772,10 +804,10 @@ export function PartnersAdminClient() {
               </label>
               <button
                 type="button"
-                onClick={() => setResetPassword(generateStrongPassword(10))}
+                onClick={() => setResetPassword(generateStrongPassword(12))}
                 className="text-[11px] font-medium text-[#059669] hover:underline"
               >
-                Gerar nova
+                Gerar senha forte
               </button>
             </div>
             <input
@@ -784,18 +816,25 @@ export function PartnersAdminClient() {
               minLength={8}
               value={resetPassword}
               onChange={(e) => setResetPassword(e.target.value)}
+              placeholder="Digite ou gere uma senha forte"
               className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
             />
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Você pode manter a senha forte gerada automaticamente ou digitar
+              uma senha manual.
+            </p>
           </div>
 
           <p className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] text-[#64748B]">
-            Ao salvar, a senha anterior deixa de funcionar imediatamente e a
-            mensagem pronta de WhatsApp será exibida com as novas credenciais.
+            A senha é armazenada no banco apenas como hash criptografado
+            (nunca em texto puro). Ao salvar, a senha anterior deixa de
+            funcionar e o modal com a mensagem completa de WhatsApp abre
+            automaticamente.
           </p>
         </form>
       </SlideOverDrawer>
 
-      {/* Modal pós-cadastro / pós-redefinição com convite automático para WhatsApp */}
+      {/* Modal de Convite WhatsApp (só fecha ao clicar explicitamente em "Fechar") */}
       {inviteModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[1px]"
@@ -805,37 +844,29 @@ export function PartnersAdminClient() {
         >
           <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-xl">
             {/* Cabeçalho do Modal */}
-            <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
-              <div className="flex items-start gap-2.5">
-                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669]">
-                  <CheckCircle2 className="h-4 w-4" />
-                </div>
-                <div>
-                  <h2
-                    id="whatsapp-invite-modal-title"
-                    className="text-sm font-semibold text-[#0F172A]"
-                  >
-                    {inviteModal.mode === "created"
-                      ? "Parceiro cadastrado — mensagem pronta para WhatsApp"
-                      : "Senha redefinida — mensagem pronta para WhatsApp"}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#64748B]">
-                    Copie e envie o convite abaixo diretamente para{" "}
-                    <strong className="text-[#0F172A]">
-                      {inviteModal.name}
-                    </strong>
-                    .
-                  </p>
-                </div>
+            <div className="flex items-start gap-2.5 border-b border-[#E2E8F0] px-5 py-4">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669]">
+                <CheckCircle2 className="h-4 w-4" />
               </div>
-              <button
-                type="button"
-                onClick={() => setInviteModal(null)}
-                aria-label="Fechar"
-                className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-100 hover:text-[#0F172A]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div>
+                <h2
+                  id="whatsapp-invite-modal-title"
+                  className="text-sm font-semibold text-[#0F172A]"
+                >
+                  {inviteModal.mode === "created"
+                    ? "Parceiro cadastrado — mensagem pronta para WhatsApp"
+                    : inviteModal.mode === "reset"
+                      ? "Nova senha salva — mensagem pronta para WhatsApp"
+                      : "Convite WhatsApp — sem alteração de senha"}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#64748B]">
+                  Copie ou abra diretamente no WhatsApp para enviar a{" "}
+                  <strong className="text-[#0F172A]">
+                    {inviteModal.name}
+                  </strong>
+                  .
+                </p>
+              </div>
             </div>
 
             {/* Corpo do Modal */}
@@ -859,11 +890,17 @@ export function PartnersAdminClient() {
                 </div>
                 <div>
                   <p className="text-[10px] font-medium uppercase tracking-wide text-[#64748B]">
-                    Senha inicial
+                    {inviteModal.password ? "Senha inicial" : "Senha"}
                   </p>
-                  <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#059669]">
-                    {inviteModal.password}
-                  </p>
+                  {inviteModal.password ? (
+                    <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#059669]">
+                      {inviteModal.password}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 truncate text-xs font-medium text-[#64748B]">
+                      Mantida (não alterada)
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -875,7 +912,7 @@ export function PartnersAdminClient() {
                   {copiedInvite && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#059669]">
                       <Check className="h-3 w-3" />
-                      Copiada para a área de transferência
+                      Copiado!
                     </span>
                   )}
                 </div>
@@ -915,12 +952,12 @@ export function PartnersAdminClient() {
                   {copiedInvite ? (
                     <>
                       <Check className="h-3.5 w-3.5" />
-                      Mensagem Copiada!
+                      Copiado!
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" />
-                      Copiar mensagem para WhatsApp
+                      Copiar mensagem
                     </>
                   )}
                 </button>
