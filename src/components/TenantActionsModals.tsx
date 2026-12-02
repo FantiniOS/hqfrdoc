@@ -26,6 +26,7 @@ import type {
 
 interface ModalApiError {
   status: number;
+  upstreamStatus?: number | null;
   code: string;
   message: string;
 }
@@ -33,16 +34,34 @@ interface ModalApiError {
 function PlatformModalErrorBanner({ error }: { error: ModalApiError | null }) {
   if (!error) return null;
 
-  if (error.code === "PLATFORM_AUTH_FAILED") {
+  const displayStatus = error.upstreamStatus ?? error.status;
+  const statusTag = displayStatus ? `HTTP ${displayStatus}` : null;
+
+  if (error.code === "PLATFORM_AUTH_FAILED" || error.status === 403) {
     return (
       <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-800">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-        <div>
-          <p className="font-semibold">
-            Falha de autenticação interna (PLATFORM_AUTH_FAILED)
-          </p>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="font-semibold">
+              {error.status === 403
+                ? "Acesso negado"
+                : "Falha de autenticação interna"}
+            </p>
+            {statusTag && (
+              <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono font-mono-num text-[10px] font-semibold text-rose-800">
+                {statusTag}
+              </span>
+            )}
+            <span className="font-mono text-[10px] text-rose-700">
+              ({error.code})
+            </span>
+          </div>
           <p className="mt-0.5 text-rose-700">
-            {error.message} Sua sessão no HQ continua ativa.
+            {error.message}
+            {error.code === "PLATFORM_AUTH_FAILED"
+              ? " Sua sessão no HQ continua ativa."
+              : ""}
           </p>
         </div>
       </div>
@@ -52,12 +71,22 @@ function PlatformModalErrorBanner({ error }: { error: ModalApiError | null }) {
   return (
     <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-      <div>
-        <p className="font-semibold">
-          {error.status === 503
-            ? "Plataforma offline ou inacessível no momento"
-            : "Falha ao atualizar ambiente"}
-        </p>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="font-semibold">
+            {error.status === 503
+              ? "Plataforma offline ou não configurada"
+              : "Falha ao atualizar ambiente na VPS"}
+          </p>
+          {statusTag && (
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-mono-num text-[10px] font-semibold text-amber-900">
+              {statusTag}
+            </span>
+          )}
+          <span className="font-mono text-[10px] text-amber-800">
+            ({error.code})
+          </span>
+        </div>
         <p className="mt-0.5 text-amber-800">{error.message}</p>
       </div>
     </div>
@@ -101,8 +130,10 @@ export function TenantStatusModal({
     setSaving(true);
     setApiError(null);
 
+    let res: Response;
+    let data: Record<string, unknown> = {};
     try {
-      const res = await fetch(
+      res = await fetch(
         `/api/plataforma/tenants/${encodeURIComponent(tenant.slug)}`,
         {
           method: "PATCH",
@@ -111,33 +142,64 @@ export function TenantStatusModal({
           body: JSON.stringify({ status: targetStatus } satisfies UpdateTenantPayload),
         }
       );
-
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.sucesso) {
-        const parsed = data as UpdateTenantResponse;
-        onUpdated(parsed.tenant);
-        onClose();
-        return;
+      const parsedJson = await res.json().catch(() => null);
+      if (parsedJson && typeof parsedJson === "object") {
+        data = parsedJson as Record<string, unknown>;
       }
-
-      setApiError({
-        status: res.status,
-        code: typeof data?.code === "string" ? data.code : "PLATFORM_ERROR",
-        message:
-          typeof data?.error === "string" && data.error.trim()
-            ? data.error
-            : "Não foi possível alterar o status deste ambiente.",
-      });
     } catch {
       setApiError({
         status: 503,
+        upstreamStatus: null,
         code: "PLATFORM_OFFLINE",
         message:
-          "Plataforma offline ou inacessível no momento. Tente novamente em instantes.",
+          "Não foi possível conectar ao servidor do HQ/plataforma. Tente novamente em instantes.",
       });
-    } finally {
       setSaving(false);
+      return;
     }
+
+    setSaving(false);
+
+    const returnedTenant =
+      data.tenant && typeof data.tenant === "object"
+        ? (data.tenant as PlatformTenant)
+        : null;
+    const upstreamStatus =
+      typeof data.upstreamStatus === "number" ? data.upstreamStatus : null;
+
+    if (
+      res.ok &&
+      data.sucesso === true &&
+      returnedTenant &&
+      returnedTenant.slug &&
+      returnedTenant.status === targetStatus
+    ) {
+      onUpdated(returnedTenant);
+      onClose();
+      return;
+    }
+
+    // Se a VPS devolveu um tenant sem aplicar o status esperado, sincroniza o estado real mas mantém o modal aberto com erro
+    if (returnedTenant && returnedTenant.slug) {
+      onUpdated(returnedTenant);
+    }
+
+    setApiError({
+      status: res.status,
+      upstreamStatus,
+      code:
+        typeof data.code === "string"
+          ? data.code
+          : res.ok
+            ? "STATUS_NOT_PERSISTED"
+            : "PLATFORM_ERROR",
+      message:
+        typeof data.error === "string" && data.error.trim()
+          ? data.error
+          : res.ok
+            ? `A plataforma respondeu HTTP ${upstreamStatus ?? res.status}, mas não confirmou o novo status "${targetStatus}".`
+            : `Não foi possível alterar o status deste ambiente (HTTP ${upstreamStatus ?? res.status}).`,
+    });
   }
 
   return (
@@ -383,8 +445,10 @@ export function EditTenantModal({
     }
 
     setSaving(true);
+    let res: Response;
+    let data: Record<string, unknown> = {};
     try {
-      const res = await fetch(
+      res = await fetch(
         `/api/plataforma/tenants/${encodeURIComponent(tenant.slug)}`,
         {
           method: "PATCH",
@@ -393,48 +457,72 @@ export function EditTenantModal({
           body: JSON.stringify(payload),
         }
       );
-
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.sucesso && data?.tenant) {
-        const parsed = data as UpdateTenantResponse;
-        const returnedColor = normalizeHexColor(parsed.tenant.cor_primaria);
-
-        onUpdated(parsed.tenant);
-
-        if (
-          parsed.cor_primaria_sincronizada === false ||
-          returnedColor !== normalizedColor
-        ) {
-          setApiError({
-            status: 422,
-            code: "COLOR_NOT_PERSISTED",
-            message: `Os dados foram enviados à plataforma, mas a API da VPS não persistiu a cor primária ${normalizedColor} (valor retornado: ${parsed.tenant.cor_primaria ?? "vazio"}).`,
-          });
-          return;
-        }
-
-        onClose();
-        return;
+      const parsedJson = await res.json().catch(() => null);
+      if (parsedJson && typeof parsedJson === "object") {
+        data = parsedJson as Record<string, unknown>;
       }
-
-      setApiError({
-        status: res.status,
-        code: typeof data?.code === "string" ? data.code : "PLATFORM_ERROR",
-        message:
-          typeof data?.error === "string" && data.error.trim()
-            ? data.error
-            : "Não foi possível salvar as alterações deste ambiente.",
-      });
     } catch {
       setApiError({
         status: 503,
+        upstreamStatus: null,
         code: "PLATFORM_OFFLINE",
         message:
-          "Plataforma offline ou inacessível no momento. Tente novamente em instantes.",
+          "Não foi possível conectar ao servidor do HQ/plataforma. Tente novamente em instantes.",
       });
-    } finally {
       setSaving(false);
+      return;
     }
+
+    setSaving(false);
+
+    const returnedTenant =
+      data.tenant && typeof data.tenant === "object"
+        ? (data.tenant as PlatformTenant)
+        : null;
+    const upstreamStatus =
+      typeof data.upstreamStatus === "number" ? data.upstreamStatus : null;
+
+    if (res.ok && data.sucesso === true && returnedTenant && returnedTenant.slug) {
+      const parsed = data as unknown as UpdateTenantResponse;
+      const returnedColor = normalizeHexColor(returnedTenant.cor_primaria);
+
+      onUpdated(returnedTenant);
+
+      if (
+        parsed.cor_primaria_sincronizada === false ||
+        returnedColor !== normalizedColor
+      ) {
+        setApiError({
+          status: 502,
+          upstreamStatus: upstreamStatus ?? 200,
+          code: "COLOR_NOT_PERSISTED",
+          message: `A VPS respondeu HTTP ${upstreamStatus ?? 200}, mas não persistiu a cor primária ${normalizedColor} (valor retornado: ${returnedTenant.cor_primaria ?? "vazio"}).`,
+        });
+        return;
+      }
+
+      onClose();
+      return;
+    }
+
+    if (returnedTenant && returnedTenant.slug) {
+      onUpdated(returnedTenant);
+    }
+
+    setApiError({
+      status: res.status,
+      upstreamStatus,
+      code:
+        typeof data.code === "string"
+          ? data.code
+          : res.ok
+            ? "PLATFORM_INVALID_RESPONSE"
+            : "PLATFORM_ERROR",
+      message:
+        typeof data.error === "string" && data.error.trim()
+          ? data.error
+          : `Não foi possível salvar as alterações deste ambiente (HTTP ${upstreamStatus ?? res.status}).`,
+    });
   }
 
   return (

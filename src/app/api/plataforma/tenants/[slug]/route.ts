@@ -89,18 +89,57 @@ export async function PATCH(
     const payload = parsed.data as UpdateTenantPayload;
     const result = await updatePlatformTenant(slug, payload);
 
+    if (!result || result.sucesso !== true || !result.tenant || !result.tenant.slug) {
+      return NextResponse.json(
+        {
+          error:
+            "A VPS respondeu HTTP 200, mas sem os dados atualizados do ambiente. A ação não foi confirmada.",
+          code: "PLATFORM_INVALID_RESPONSE",
+          upstreamStatus: 200,
+        },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (payload.status && result.tenant.status !== payload.status) {
+      console.warn(
+        "[api/plataforma/tenants/[slug] PATCH] status não refletido no retorno da plataforma",
+        {
+          slug,
+          requestedStatus: payload.status,
+          returnedStatus: result.tenant.status,
+        }
+      );
+      return NextResponse.json(
+        {
+          error: `A VPS retornou HTTP 200, mas o status do ambiente não foi alterado (esperado: "${payload.status}", retornado: "${result.tenant.status ?? "vazio"}").`,
+          code: "STATUS_NOT_PERSISTED",
+          upstreamStatus: 200,
+          tenant: result.tenant,
+        },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     const requestedColor =
       typeof payload.cor_primaria === "string"
         ? normalizeHexColor(payload.cor_primaria)
         : null;
-    const returnedColor = normalizeHexColor(result.tenant?.cor_primaria);
-    const corPrimariaSincronizada =
-      !requestedColor || returnedColor === requestedColor;
+    const returnedColor = normalizeHexColor(result.tenant.cor_primaria);
 
-    if (!corPrimariaSincronizada) {
+    if (requestedColor && returnedColor !== requestedColor) {
       console.warn(
         "[api/plataforma/tenants/[slug] PATCH] cor_primaria não refletida no retorno da plataforma",
         { slug, requestedColor, returnedColor }
+      );
+      return NextResponse.json(
+        {
+          error: `A VPS retornou HTTP 200, mas não persistiu a cor primária ${requestedColor} (valor retornado: ${result.tenant.cor_primaria ?? "vazio"}).`,
+          code: "COLOR_NOT_PERSISTED",
+          upstreamStatus: 200,
+          tenant: result.tenant,
+        },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -109,7 +148,8 @@ export async function PATCH(
     return NextResponse.json(
       {
         ...result,
-        cor_primaria_sincronizada: corPrimariaSincronizada,
+        cor_primaria_sincronizada: true,
+        status_sincronizado: true,
       },
       { headers: { "Cache-Control": "no-store" } }
     );

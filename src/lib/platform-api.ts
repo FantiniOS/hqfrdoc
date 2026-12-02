@@ -80,29 +80,55 @@ export interface UpdateTenantResponse {
   cache_invalidado: boolean;
   pool_evicted: boolean;
   cor_primaria_sincronizada?: boolean;
+  status_sincronizado?: boolean;
 }
 
 export class PlatformApiError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly upstreamStatus: number | null;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    upstreamStatus: number | null = null
+  ) {
     super(message);
     this.name = "PlatformApiError";
     this.status = status;
     this.code = code;
+    this.upstreamStatus = upstreamStatus;
   }
 }
 
 function getPlatformConfig(): { baseUrl: string; secret: string } {
-  const baseUrl = process.env.FRDOC_PLATFORM_API_URL?.trim().replace(/\/+$/, "");
-  const secret = process.env.FRDOC_PLATFORM_INTERNAL_SECRET?.trim();
+  const baseUrl = (
+    process.env.FRDOC_PLATFORM_API_URL ||
+    process.env.PLATFORM_API_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  const secret = (
+    process.env.FRDOC_PLATFORM_INTERNAL_SECRET ||
+    process.env.INTERNAL_API_SECRET ||
+    ""
+  ).trim();
 
   if (!baseUrl || !secret) {
+    const missing: string[] = [];
+    if (!baseUrl) {
+      missing.push("FRDOC_PLATFORM_API_URL");
+    }
+    if (!secret) {
+      missing.push("FRDOC_PLATFORM_INTERNAL_SECRET / INTERNAL_API_SECRET");
+    }
     throw new PlatformApiError(
       503,
       "PLATFORM_NOT_CONFIGURED",
-      "Integração com a plataforma não configurada no servidor do HQ."
+      `Integração com a plataforma não configurada no servidor do HQ (variável ausente: ${missing.join(", ")}).`
     );
   }
   return { baseUrl, secret };
@@ -179,36 +205,89 @@ function safeUpstreamCode(data: unknown, fallback: string): string {
   return fallback;
 }
 
+function resolveSameHostHttpsUpgrade(
+  originalUrl: string,
+  locationHeader: string | null
+): string | null {
+  if (!locationHeader) return null;
+  try {
+    const orig = new URL(originalUrl);
+    const next = new URL(locationHeader, orig);
+    if (
+      orig.protocol === "http:" &&
+      next.protocol === "https:" &&
+      orig.hostname === next.hostname &&
+      orig.pathname === next.pathname &&
+      orig.search === next.search
+    ) {
+      return next.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 async function platformRequest<T>(
   method: "GET" | "POST" | "PATCH",
   path: string,
   options: { body?: unknown; timeoutMs: number }
 ): Promise<T> {
   const { baseUrl, secret } = getPlatformConfig();
+  const initialUrl = `${baseUrl}${path}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs);
 
+  const requestHeaders: Record<string, string> = {
+    Authorization: `Bearer ${secret}`,
+    "X-Internal-Secret": secret,
+    Accept: "application/json",
+    ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+  };
+  const serializedBody =
+    options.body !== undefined ? JSON.stringify(options.body) : undefined;
+
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, {
+    response = await fetch(initialUrl, {
       method,
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        Accept: "application/json",
-        ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      headers: requestHeaders,
+      body: serializedBody,
       cache: "no-store",
+      redirect: "manual",
       signal: controller.signal,
     });
+
+    // Evita perda silenciosa do header Authorization em redirects HTTP -> HTTPS no mesmo host (ex.: Caddy 308)
+    if (
+      response.status === 301 ||
+      response.status === 302 ||
+      response.status === 307 ||
+      response.status === 308
+    ) {
+      const upgradedUrl = resolveSameHostHttpsUpgrade(
+        initialUrl,
+        response.headers.get("location")
+      );
+      if (upgradedUrl) {
+        response = await fetch(upgradedUrl, {
+          method,
+          headers: requestHeaders,
+          body: serializedBody,
+          cache: "no-store",
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      }
+    }
   } catch (err: unknown) {
     clearTimeout(timeoutId);
     if (err instanceof Error && err.name === "AbortError") {
       throw new PlatformApiError(
         504,
         "PLATFORM_TIMEOUT",
-        "A plataforma demorou demais para responder. Verifique o estado da operação antes de tentar novamente."
+        "A plataforma demorou demais para responder (timeout). Verifique o estado da operação antes de tentar novamente."
       );
     }
     if (isConnectionError(err)) {
@@ -226,50 +305,113 @@ async function platformRequest<T>(
   }
   clearTimeout(timeoutId);
 
+  const status = response.status;
+
+  if (status >= 300 && status < 400) {
+    throw new PlatformApiError(
+      502,
+      "PLATFORM_REDIRECT",
+      `A VPS retornou redirecionamento HTTP ${status}. Configure FRDOC_PLATFORM_API_URL com a URL HTTPS final (ex.: https://plataforma.frdoc.com.br).`,
+      status
+    );
+  }
+
   let data: unknown = null;
+  let rawText = "";
   try {
-    data = await response.json();
+    rawText = await response.text();
+    data = rawText.trim() ? JSON.parse(rawText) : null;
   } catch {
     data = null;
   }
 
   if (response.ok) {
+    if (!data || typeof data !== "object") {
+      throw new PlatformApiError(
+        502,
+        "PLATFORM_INVALID_RESPONSE",
+        `A VPS retornou HTTP ${status} com resposta inválida (não-JSON). Verifique FRDOC_PLATFORM_API_URL.`,
+        status
+      );
+    }
+    if ((data as { sucesso?: unknown }).sucesso === false) {
+      const msg = safeUpstreamMessage(
+        data,
+        "A plataforma rejeitou a operação."
+      );
+      throw new PlatformApiError(
+        502,
+        safeUpstreamCode(data, "PLATFORM_REJECTED"),
+        `HTTP ${status} da VPS: ${msg}`,
+        status
+      );
+    }
     return data as T;
   }
 
-  const status = response.status;
-  if (status === 400 || status === 404 || status === 409 || status === 422) {
-    throw new PlatformApiError(
-      status,
-      safeUpstreamCode(
-        data,
-        status === 409
-          ? "CONFLICT"
-          : status === 404
-            ? "NOT_FOUND"
-            : "INVALID_REQUEST"
-      ),
-      safeUpstreamMessage(data, "Requisição recusada pela plataforma.")
-    );
-  }
+  const upstreamMsg = safeUpstreamMessage(data, "");
+
   if (status === 401) {
     throw new PlatformApiError(
       401,
       "PLATFORM_AUTH_FAILED",
-      "A plataforma recusou a chave interna do HQ. Verifique FRDOC_PLATFORM_INTERNAL_SECRET."
+      upstreamMsg
+        ? `HTTP 401 da VPS: ${upstreamMsg} Verifique FRDOC_PLATFORM_INTERNAL_SECRET / INTERNAL_API_SECRET.`
+        : "HTTP 401 da VPS: a plataforma recusou a chave interna do HQ. Verifique FRDOC_PLATFORM_INTERNAL_SECRET / INTERNAL_API_SECRET.",
+      401
+    );
+  }
+  if (status === 403) {
+    throw new PlatformApiError(
+      403,
+      safeUpstreamCode(data, "PLATFORM_FORBIDDEN"),
+      upstreamMsg
+        ? `HTTP 403 da VPS: ${upstreamMsg}`
+        : "HTTP 403 da VPS: acesso negado pela API interna da plataforma.",
+      403
+    );
+  }
+  if (
+    status === 400 ||
+    status === 404 ||
+    status === 405 ||
+    status === 409 ||
+    status === 422
+  ) {
+    const defaultCode =
+      status === 409
+        ? "CONFLICT"
+        : status === 404
+          ? "NOT_FOUND"
+          : status === 405
+            ? "METHOD_NOT_ALLOWED"
+            : "INVALID_REQUEST";
+    throw new PlatformApiError(
+      status,
+      safeUpstreamCode(data, defaultCode),
+      upstreamMsg
+        ? `HTTP ${status} da VPS: ${upstreamMsg}`
+        : `HTTP ${status} da VPS: requisição recusada pela plataforma.`,
+      status
     );
   }
   if (status === 503) {
     throw new PlatformApiError(
       503,
       "PLATFORM_UNAVAILABLE",
-      "A plataforma FRdoc está indisponível ou sem chave interna configurada."
+      upstreamMsg
+        ? `HTTP 503 da VPS: ${upstreamMsg}`
+        : "HTTP 503 da VPS: a plataforma FRdoc está indisponível ou sem chave interna configurada.",
+      503
     );
   }
   throw new PlatformApiError(
     502,
-    "PLATFORM_ERROR",
-    "A plataforma FRdoc retornou um erro interno ao processar a solicitação."
+    safeUpstreamCode(data, "PLATFORM_ERROR"),
+    upstreamMsg
+      ? `HTTP ${status} da VPS: ${upstreamMsg}`
+      : `HTTP ${status} da VPS: a plataforma FRdoc retornou erro interno ao processar a solicitação.`,
+    status
   );
 }
 
@@ -323,10 +465,18 @@ export function platformErrorResponse(err: unknown, logLabel: string): NextRespo
   const headers = { "Cache-Control": "no-store" };
   if (err instanceof PlatformApiError) {
     if (err.status >= 500) {
-      console.error(`[${logLabel}] ${err.code}`);
+      console.error(
+        `[${logLabel}] ${err.code}${err.upstreamStatus ? ` (VPS HTTP ${err.upstreamStatus})` : ""}`
+      );
     }
     return NextResponse.json(
-      { error: err.message, code: err.code },
+      {
+        error: err.message,
+        code: err.code,
+        ...(err.upstreamStatus !== null
+          ? { upstreamStatus: err.upstreamStatus }
+          : {}),
+      },
       { status: err.status, headers }
     );
   }

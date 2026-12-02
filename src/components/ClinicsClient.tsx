@@ -167,18 +167,25 @@ export function ClinicsClient() {
         data?.code === "PLATFORM_NOT_CONFIGURED"
       ) {
         setPlatformBanner({
-          kind: "offline",
-          message: "Plataforma offline ou inacessível no momento",
+          kind: data?.code === "PLATFORM_NOT_CONFIGURED" ? "error" : "offline",
+          message:
+            typeof data?.error === "string" && data.error.trim()
+              ? data.error
+              : "Plataforma offline ou inacessível no momento",
         });
         return;
       }
 
+      const upstreamStatus =
+        typeof data?.upstreamStatus === "number"
+          ? data.upstreamStatus
+          : res.status;
       setPlatformBanner({
         kind: "error",
         message:
           typeof data?.error === "string" && data.error.trim()
             ? data.error
-            : "Não foi possível consultar os ambientes da plataforma no momento.",
+            : `Não foi possível consultar os ambientes da plataforma no momento (HTTP ${upstreamStatus}).`,
       });
     } catch {
       setPlatformBanner({
@@ -247,6 +254,7 @@ export function ClinicsClient() {
   }, [clinics]);
 
   function handleTenantUpsert(updated: PlatformTenant) {
+    if (!updated || typeof updated.slug !== "string") return;
     setTenants((prev) => {
       const idx = prev.findIndex(
         (item) => item.slug.toLowerCase() === updated.slug.toLowerCase()

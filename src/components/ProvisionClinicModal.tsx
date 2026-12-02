@@ -122,6 +122,7 @@ interface ApiErrorState {
   code: string;
   message: string;
   status: number;
+  upstreamStatus?: number | null;
 }
 
 export function ProvisionClinicModal({
@@ -343,11 +344,13 @@ export function ProvisionClinicModal({
       // NUNCA redireciona para /login nem encerra a sessão do HQ em 401 da plataforma
       setApiError({
         status: res.status,
+        upstreamStatus:
+          typeof data?.upstreamStatus === "number" ? data.upstreamStatus : null,
         code: typeof data?.code === "string" ? data.code : "PLATFORM_ERROR",
         message:
           typeof data?.error === "string" && data.error.trim()
             ? data.error
-            : "Não foi possível concluir o provisionamento na plataforma.",
+            : `Não foi possível concluir o provisionamento na plataforma (HTTP ${res.status}).`,
       });
     } catch {
       setApiError({
@@ -863,7 +866,8 @@ export function ProvisionClinicModal({
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                 <div>
                   <p className="font-semibold">
-                    Falha de autenticação interna HQ ↔ Plataforma (PLATFORM_AUTH_FAILED)
+                    Falha de autenticação interna HQ ↔ Plataforma · HTTP{" "}
+                    {apiError.upstreamStatus ?? apiError.status} (PLATFORM_AUTH_FAILED)
                   </p>
                   <p className="mt-0.5 text-rose-700">
                     {apiError.message} Sua sessão no FRdoc HQ permanece ativa.
@@ -878,10 +882,11 @@ export function ProvisionClinicModal({
                 <div>
                   <p className="font-semibold">
                     {apiError.status === 503
-                      ? "Plataforma offline ou inacessível no momento"
+                      ? "Plataforma offline ou não configurada"
                       : apiError.status === 409
                         ? "Conflito de subdomínio ou registro já existente"
-                        : "Não foi possível provisionar o ambiente"}
+                        : "Não foi possível provisionar o ambiente"}{" "}
+                    · HTTP {apiError.upstreamStatus ?? apiError.status} ({apiError.code})
                   </p>
                   <p className="mt-0.5 text-amber-800">{apiError.message}</p>
                 </div>
