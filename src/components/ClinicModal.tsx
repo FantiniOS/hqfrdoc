@@ -71,7 +71,8 @@ export interface ClinicRecord {
   parceiro?: {
     id: string;
     name: string;
-    email: string;
+    username: string;
+    email?: string | null;
     ativo: boolean;
   } | null;
   contracts?: LatestContractSummary[];
@@ -80,7 +81,8 @@ export interface ClinicRecord {
 export interface PartnerOption {
   id: string;
   name: string;
-  email: string;
+  username: string;
+  email?: string | null;
   ativo: boolean;
 }
 
@@ -576,7 +578,7 @@ export function ClinicModal({
                 <option value="">Venda Direta (sem parceiro indicador)</option>
                 {partnerOptions.map((p) => (
                   <option key={p.id} value={p.id}>
-                    Parceiro: {p.name} ({p.email})
+                    Parceiro: {p.name} (@{p.username})
                     {!p.ativo ? " [Inativo]" : ""}
                   </option>
                 ))}

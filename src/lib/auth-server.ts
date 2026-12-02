@@ -10,6 +10,7 @@ import {
   type SessionPayload,
 } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { normalizeUsername } from "@/lib/username";
 
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 };
@@ -133,47 +134,59 @@ export async function authenticateUserCredentials(
     };
   }
 
-  // 2. Consulta usuário cadastrado no banco de dados (por e-mail, case-insensitive)
+  // 2. Consulta usuário cadastrado no banco de dados (por username normalizado ou e-mail opcional)
+  const normalizedUser = normalizeUsername(cleanId);
   const normalizedEmail = cleanId.toLowerCase();
-  try {
-    const dbUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        passwordHash: true,
-        role: true,
-        ativo: true,
-      },
-    });
+  const lookupFilters: Array<{ username?: string; email?: string }> = [];
+  if (normalizedUser) {
+    lookupFilters.push({ username: normalizedUser });
+  }
+  if (normalizedEmail.includes("@")) {
+    lookupFilters.push({ email: normalizedEmail });
+  }
 
-    if (dbUser) {
-      const passwordMatches = await verifyPasswordHash(
-        password,
-        dbUser.passwordHash
-      );
-      if (!passwordMatches) {
-        return { ok: false, reason: "invalid" };
-      }
-
-      if (!dbUser.ativo) {
-        return { ok: false, reason: "inactive" };
-      }
-
-      return {
-        ok: true,
-        session: {
-          sub: dbUser.email,
-          uid: dbUser.id,
-          name: dbUser.name,
-          role: dbUser.role,
-          isEnvOwner: false,
+  if (lookupFilters.length > 0) {
+    try {
+      const dbUser = await prisma.user.findFirst({
+        where: { OR: lookupFilters },
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          email: true,
+          passwordHash: true,
+          role: true,
+          ativo: true,
         },
-      };
+      });
+
+      if (dbUser) {
+        const passwordMatches = await verifyPasswordHash(
+          password,
+          dbUser.passwordHash
+        );
+        if (!passwordMatches) {
+          return { ok: false, reason: "invalid" };
+        }
+
+        if (!dbUser.ativo) {
+          return { ok: false, reason: "inactive" };
+        }
+
+        return {
+          ok: true,
+          session: {
+            sub: dbUser.username,
+            uid: dbUser.id,
+            name: dbUser.name,
+            role: dbUser.role,
+            isEnvOwner: false,
+          },
+        };
+      }
+    } catch (err) {
+      console.error("[auth-server] Erro ao consultar tabela User no login:", err);
     }
-  } catch (err) {
-    console.error("[auth-server] Erro ao consultar tabela User no login:", err);
   }
 
   if (ownerCheck.reason === "misconfigured") {
@@ -223,7 +236,7 @@ async function resolveVerifiedSession(): Promise<SessionResolution> {
       select: {
         id: true,
         name: true,
-        email: true,
+        username: true,
         role: true,
         ativo: true,
       },
@@ -240,7 +253,7 @@ async function resolveVerifiedSession(): Promise<SessionResolution> {
     return {
       status: "ok",
       session: {
-        sub: dbUser.email,
+        sub: dbUser.username,
         uid: dbUser.id,
         name: dbUser.name,
         role: dbUser.role,

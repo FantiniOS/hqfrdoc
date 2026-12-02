@@ -8,7 +8,7 @@ import {
 import { authenticateUserCredentials } from "@/lib/auth-server";
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, "Informe o usuário ou e-mail."),
+  username: z.string().trim().min(1, "Informe o nome de usuário."),
   password: z.string().min(1, "Informe a senha."),
 });
 
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
       // Pequeno atraso para dificultar tentativas automatizadas
       await new Promise((resolve) => setTimeout(resolve, 250));
       return NextResponse.json(
-        { error: "Usuário/e-mail ou senha incorretos." },
+        { error: "Usuário ou senha incorretos." },
         { status: 401 }
       );
     }

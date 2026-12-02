@@ -97,7 +97,7 @@ function LoginForm() {
                 htmlFor="username"
                 className="mb-1.5 block text-xs font-medium text-[#0F172A]"
               >
-                Usuário ou E-mail
+                Nome de usuário
               </label>
               <input
                 id="username"
@@ -108,7 +108,7 @@ function LoginForm() {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="fantini ou parceiro@empresa.com.br"
+                placeholder="Ex.: fantini ou joao.silva"
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder-slate-400 outline-none transition focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
               />
             </div>

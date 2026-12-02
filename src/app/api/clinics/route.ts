@@ -175,6 +175,7 @@ export async function GET(request: Request) {
             select: {
               id: true,
               name: true,
+              username: true,
               email: true,
               ativo: true,
             },
@@ -199,7 +200,13 @@ export async function GET(request: Request) {
       prisma.user.findMany({
         where: { role: "PARCEIRO" },
         orderBy: [{ name: "asc" }],
-        select: { id: true, name: true, email: true, ativo: true },
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          email: true,
+          ativo: true,
+        },
       }),
     ]);
 

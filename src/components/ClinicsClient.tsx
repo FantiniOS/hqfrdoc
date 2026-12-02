@@ -213,7 +213,8 @@ export function ClinicsClient() {
         c.responsibleName.toLowerCase().includes(q) ||
         (c.subdomain ?? "").toLowerCase().includes(q) ||
         (c.cnpj ?? "").toLowerCase().includes(q) ||
-        (c.parceiro?.name ?? "venda direta").toLowerCase().includes(q)
+        (c.parceiro?.name ?? "venda direta").toLowerCase().includes(q) ||
+        (c.parceiro?.username ?? "").toLowerCase().includes(q)
       );
     });
   }, [clinics, search, statusFilter]);

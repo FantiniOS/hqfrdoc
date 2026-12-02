@@ -9,6 +9,6 @@ export const metadata: Metadata = {
 };
 
 export default async function PartnerIndicacoesPage() {
-  await requireAuthenticatedPageSession();
-  return <PartnerIndicacoesClient />;
+  const session = await requireAuthenticatedPageSession();
+  return <PartnerIndicacoesClient partnerName={session.name} />;
 }

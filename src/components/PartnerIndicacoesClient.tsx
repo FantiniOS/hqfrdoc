@@ -42,7 +42,11 @@ interface PartnerClinicRow {
 
 type PartnerFilter = "ALL" | "PRE_CADASTRO" | "ACTIVE" | "CANCELED";
 
-export function PartnerIndicacoesClient() {
+export function PartnerIndicacoesClient({
+  partnerName,
+}: {
+  partnerName?: string;
+}) {
   const [clinics, setClinics] = useState<PartnerClinicRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -544,8 +548,16 @@ export function PartnerIndicacoesClient() {
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
             <span>
               Novas indicações entram sempre com status{" "}
-              <strong>Pré-cadastro</strong>. Após o fechamento do contrato, a
-              equipe FRdoc realiza a ativação e liberação do ambiente dedicado.
+              <strong>Pré-cadastro</strong>
+              {partnerName ? (
+                <>
+                  {" "}
+                  e ficam automaticamente vinculadas a{" "}
+                  <strong>{partnerName}</strong>
+                </>
+              ) : null}
+              . Após o fechamento do contrato, a equipe FRdoc realiza a ativação
+              e liberação do ambiente dedicado.
             </span>
           </div>
 

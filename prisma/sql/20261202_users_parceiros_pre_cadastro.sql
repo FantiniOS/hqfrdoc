@@ -1,4 +1,4 @@
--- Migração NÃO destrutiva e idempotente — Gestão de Usuários (ADMIN / PARCEIRO) e Pré-cadastro
+-- Migração NÃO destrutiva e idempotente — Gestão de Usuários (ADMIN / PARCEIRO) com username, email opcional e Pré-cadastro
 -- Pode ser executada diretamente no Supabase SQL Editor ou via `npx prisma db push`.
 
 -- 1. Enum UserRole
@@ -13,11 +13,12 @@ $$;
 -- 2. Adicionar valor PRE_CADASTRO ao enum ClinicStatus sem afetar registros existentes
 ALTER TYPE "ClinicStatus" ADD VALUE IF NOT EXISTS 'PRE_CADASTRO';
 
--- 3. Criar tabela User (se ainda não existir)
+-- 3. Criar tabela User (se ainda não existir) já com username único e email opcional
 CREATE TABLE IF NOT EXISTS "User" (
   "id" TEXT NOT NULL,
   "name" TEXT NOT NULL,
-  "email" TEXT NOT NULL,
+  "username" TEXT NOT NULL,
+  "email" TEXT,
   "passwordHash" TEXT NOT NULL,
   "role" "UserRole" NOT NULL DEFAULT 'PARCEIRO',
   "ativo" BOOLEAN NOT NULL DEFAULT true,
@@ -26,6 +27,24 @@ CREATE TABLE IF NOT EXISTS "User" (
   CONSTRAINT "User_pkey" PRIMARY KEY ("id")
 );
 
+-- Garantias incrementais caso a tabela User já existisse antes da coluna username
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "username" TEXT;
+
+UPDATE "User"
+SET "username" = LOWER(
+  REGEXP_REPLACE(
+    COALESCE(NULLIF(SPLIT_PART(COALESCE("email", ''), '@', 1), ''), 'user_' || LEFT("id", 8)),
+    '[^a-zA-Z0-9._-]+',
+    '.',
+    'g'
+  )
+) || '_' || LEFT("id", 4)
+WHERE "username" IS NULL OR BTRIM("username") = '';
+
+ALTER TABLE "User" ALTER COLUMN "username" SET NOT NULL;
+ALTER TABLE "User" ALTER COLUMN "email" DROP NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "User_username_key" ON "User"("username");
 CREATE UNIQUE INDEX IF NOT EXISTS "User_email_key" ON "User"("email");
 CREATE INDEX IF NOT EXISTS "User_role_idx" ON "User"("role");
 CREATE INDEX IF NOT EXISTS "User_ativo_idx" ON "User"("ativo");

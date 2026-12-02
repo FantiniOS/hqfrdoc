@@ -3,17 +3,32 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { hashPassword, requireAdminApiSession } from "@/lib/auth-server";
 import { prisma } from "@/lib/prisma";
+import { isValidUsername, normalizeUsername } from "@/lib/username";
 
 export const dynamic = "force-dynamic";
 
 const createUserSchema = z.object({
-  name: z.string().trim().min(2, "Informe o nome completo do usuário.").max(140),
+  name: z
+    .string()
+    .trim()
+    .min(2, "Informe o nome completo do parceiro.")
+    .max(140),
+  username: z
+    .string()
+    .trim()
+    .transform((val) => normalizeUsername(val))
+    .refine((val) => isValidUsername(val), {
+      message:
+        "Nome de usuário inválido. Use 3 a 40 caracteres (letras minúsculas, números, ponto, hífen ou underline), sem espaços ou acentos.",
+    }),
   email: z
     .string()
     .trim()
     .toLowerCase()
     .email("Informe um e-mail válido.")
-    .max(160),
+    .or(z.literal(""))
+    .optional()
+    .nullable(),
   password: z
     .string()
     .min(8, "A senha inicial deve ter pelo menos 8 caracteres.")
@@ -32,6 +47,7 @@ export async function GET() {
       select: {
         id: true,
         name: true,
+        username: true,
         email: true,
         role: true,
         ativo: true,
@@ -66,6 +82,7 @@ export async function GET() {
       return {
         id: u.id,
         name: u.name,
+        username: u.username,
         email: u.email,
         role: u.role,
         ativo: u.ativo,
@@ -111,12 +128,30 @@ export async function POST(request: Request) {
     }
 
     const data = parsed.data;
+
+    // Impede colisão com o usuário proprietário configurado em .env
+    const envAdminUser = process.env.HQ_ADMIN_USER?.trim() ?? "";
+    if (
+      envAdminUser &&
+      (data.username === envAdminUser.toLowerCase() ||
+        data.username === normalizeUsername(envAdminUser))
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Este nome de usuário é reservado ao administrador principal do HQ.",
+        },
+        { status: 409 }
+      );
+    }
+
     const passwordHash = hashPassword(data.password);
 
     const created = await prisma.user.create({
       data: {
         name: data.name,
-        email: data.email,
+        username: data.username,
+        email: data.email?.trim() ? data.email.trim().toLowerCase() : null,
         passwordHash,
         role: data.role,
         ativo: data.ativo,
@@ -124,6 +159,7 @@ export async function POST(request: Request) {
       select: {
         id: true,
         name: true,
+        username: true,
         email: true,
         role: true,
         ativo: true,
@@ -150,8 +186,16 @@ export async function POST(request: Request) {
       err instanceof Prisma.PrismaClientKnownRequestError &&
       err.code === "P2002"
     ) {
+      const targets = Array.isArray(err.meta?.target)
+        ? err.meta.target.map(String)
+        : [String(err.meta?.target ?? "")];
+      const isEmailConflict = targets.some((t) => t.includes("email"));
       return NextResponse.json(
-        { error: "Já existe um usuário cadastrado com este e-mail." },
+        {
+          error: isEmailConflict
+            ? "Já existe um usuário cadastrado com este e-mail."
+            : "Já existe um usuário cadastrado com este nome de usuário.",
+        },
         { status: 409 }
       );
     }

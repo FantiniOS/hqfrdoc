@@ -3,23 +3,34 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
+  CheckCircle2,
   Copy,
+  ExternalLink,
   KeyRound,
   Loader2,
+  MessageCircle,
   Plus,
   Power,
   RefreshCw,
   Search,
   Shield,
   Users,
+  X,
 } from "lucide-react";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import { formatBRL, formatDateBR } from "@/lib/format";
+import {
+  buildPartnerWhatsAppInvite,
+  isValidUsername,
+  normalizeUsername,
+  suggestUsernameFromName,
+} from "@/lib/username";
 
 interface ManagedUserRow {
   id: string;
   name: string;
-  email: string;
+  username: string;
+  email?: string | null;
   role: "ADMIN" | "PARCEIRO";
   ativo: boolean;
   createdAt: string;
@@ -31,8 +42,15 @@ interface ManagedUserRow {
   monthlyCommissionCents: number;
 }
 
-function generateStrongPassword(length = 12): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
+interface InviteModalState {
+  mode: "created" | "reset";
+  name: string;
+  username: string;
+  password: string;
+}
+
+function generateStrongPassword(length = 10): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
   let result = "";
   const array = new Uint32Array(length);
   if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
@@ -58,12 +76,12 @@ export function PartnersAdminClient() {
     "ALL"
   );
 
-  // Drawer de Novo Parceiro / Usuário
+  // Drawer de Novo Parceiro (apenas 3 campos: Nome completo, Nome de usuário e Senha inicial)
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newEmail, setNewEmail] = useState("");
+  const [newUsername, setNewUsername] = useState("");
+  const [usernameEdited, setUsernameEdited] = useState(false);
   const [newPassword, setNewPassword] = useState("");
-  const [newRole, setNewRole] = useState<"PARCEIRO" | "ADMIN">("PARCEIRO");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -73,9 +91,12 @@ export function PartnersAdminClient() {
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
 
+  // Modal pós-cadastro / pós-redefinição com convite automático de WhatsApp
+  const [inviteModal, setInviteModal] = useState<InviteModalState | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
   // Toggle Ativo/Inativo
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -108,7 +129,8 @@ export function PartnersAdminClient() {
       if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
       if (!q) return true;
       return (
-        u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
+        u.name.toLowerCase().includes(q) ||
+        u.username.toLowerCase().includes(q)
       );
     });
   }, [users, search, roleFilter]);
@@ -133,49 +155,102 @@ export function PartnersAdminClient() {
     };
   }, [users]);
 
-  async function copyText(key: string, value: string) {
+  const normalizedPreview = useMemo(
+    () => normalizeUsername(newUsername),
+    [newUsername]
+  );
+
+  const inviteMessage = useMemo(() => {
+    if (!inviteModal) return "";
+    return buildPartnerWhatsAppInvite({
+      name: inviteModal.name,
+      username: inviteModal.username,
+      password: inviteModal.password,
+    });
+  }, [inviteModal]);
+
+  const whatsappUrl = useMemo(() => {
+    if (!inviteMessage) return "https://wa.me/";
+    return `https://wa.me/?text=${encodeURIComponent(inviteMessage)}`;
+  }, [inviteMessage]);
+
+  async function handleCopyInviteMessage() {
+    if (!inviteMessage) return;
     try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 2000);
+      await navigator.clipboard.writeText(inviteMessage);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2500);
     } catch {
-      // ignore
+      // Fallback silencioso
     }
   }
 
   function openCreateDrawer() {
     setNewName("");
-    setNewEmail("");
-    setNewPassword(generateStrongPassword(12));
-    setNewRole("PARCEIRO");
+    setNewUsername("");
+    setUsernameEdited(false);
+    setNewPassword(generateStrongPassword(10));
     setCreateError(null);
     setCreateOpen(true);
   }
 
-  async function handleCreateUser(e: React.FormEvent) {
+  function handleNameChange(value: string) {
+    setNewName(value);
+    if (!usernameEdited) {
+      setNewUsername(suggestUsernameFromName(value));
+    }
+  }
+
+  function handleUsernameChange(value: string) {
+    setUsernameEdited(true);
+    setNewUsername(value);
+  }
+
+  async function handleCreatePartner(e: React.FormEvent) {
     e.preventDefault();
     setCreateError(null);
+
+    const finalUsername = normalizeUsername(newUsername);
+    if (!isValidUsername(finalUsername)) {
+      setCreateError(
+        "Nome de usuário inválido. Use 3 a 40 caracteres (letras minúsculas, números, ponto, hífen ou underline), sem espaços ou acentos."
+      );
+      return;
+    }
+
     setCreating(true);
     try {
+      const passwordToSave = newPassword;
       const res = await fetch("/api/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: newName.trim(),
-          email: newEmail.trim().toLowerCase(),
-          password: newPassword,
-          role: newRole,
+          username: finalUsername,
+          password: passwordToSave,
+          role: "PARCEIRO",
           ativo: true,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setCreateError(data.error ?? "Erro ao cadastrar usuário.");
+        setCreateError(data.error ?? "Erro ao cadastrar parceiro.");
         return;
       }
+
+      const savedName = data.user?.name ?? newName.trim();
+      const savedUsername = data.user?.username ?? finalUsername;
+
       setCreateOpen(false);
+      setCopiedInvite(false);
+      setInviteModal({
+        mode: "created",
+        name: savedName,
+        username: savedUsername,
+        password: passwordToSave,
+      });
       setFeedback(
-        `${newRole === "PARCEIRO" ? "Parceiro" : "Administrador"} "${newName.trim()}" cadastrado com sucesso.`
+        `Parceiro "${savedName}" (@${savedUsername}) cadastrado com sucesso.`
       );
       await loadUsers();
     } catch {
@@ -202,8 +277,8 @@ export function PartnersAdminClient() {
       }
       setFeedback(
         user.ativo
-          ? `Acesso de "${user.name}" desativado imediatamente.`
-          : `Acesso de "${user.name}" reativado.`
+          ? `Acesso de "${user.name}" (@${user.username}) desativado imediatamente.`
+          : `Acesso de "${user.name}" (@${user.username}) reativado.`
       );
       await loadUsers();
     } catch {
@@ -215,7 +290,7 @@ export function PartnersAdminClient() {
 
   function openResetDrawer(user: ManagedUserRow) {
     setResetTarget(user);
-    setResetPassword(generateStrongPassword(12));
+    setResetPassword(generateStrongPassword(10));
     setResetError(null);
   }
 
@@ -225,18 +300,32 @@ export function PartnersAdminClient() {
     setResetError(null);
     setResetting(true);
     try {
+      const nextPassword = resetPassword;
       const res = await fetch(`/api/users/${resetTarget.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ newPassword: resetPassword }),
+        body: JSON.stringify({ newPassword: nextPassword }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setResetError(data.error ?? "Erro ao redefinir senha.");
         return;
       }
-      setFeedback(`Senha de "${resetTarget.name}" redefinida com sucesso.`);
+
+      const targetName = data.user?.name ?? resetTarget.name;
+      const targetUsername = data.user?.username ?? resetTarget.username;
+
       setResetTarget(null);
+      setCopiedInvite(false);
+      setInviteModal({
+        mode: "reset",
+        name: targetName,
+        username: targetUsername,
+        password: nextPassword,
+      });
+      setFeedback(
+        `Senha de "${targetName}" (@${targetUsername}) redefinida com sucesso.`
+      );
     } catch {
       setResetError("Falha de comunicação ao redefinir senha.");
     } finally {
@@ -253,7 +342,7 @@ export function PartnersAdminClient() {
             Usuários / Parceiros
           </h1>
           <p className="text-xs text-[#64748B]">
-            Cadastre parceiros comerciais com acesso restrito (pré-cadastro, propostas na tabela oficial e extrato de comissões 15%).
+            Cadastre parceiros comerciais por nome de usuário com convite pronto para WhatsApp e painel restrito (indicações, tabela oficial e comissões 15%).
           </p>
         </div>
 
@@ -344,7 +433,7 @@ export function PartnersAdminClient() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nome ou e-mail..."
+              placeholder="Buscar por nome ou usuário..."
               className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pr-3 pl-8 text-xs text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
             />
           </div>
@@ -377,7 +466,7 @@ export function PartnersAdminClient() {
           <table className="w-full min-w-[860px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
-                <th className="px-4 py-2.5">Usuário / Parceiro</th>
+                <th className="px-4 py-2.5">Nome / Usuário</th>
                 <th className="px-4 py-2.5">Perfil</th>
                 <th className="px-4 py-2.5">Indicações</th>
                 <th className="px-4 py-2.5">Comissão 15%/mês</th>
@@ -408,7 +497,7 @@ export function PartnersAdminClient() {
                       Nenhum parceiro cadastrado ainda.
                     </p>
                     <p className="mt-1 text-[11px] text-[#64748B]">
-                      Clique em &ldquo;Novo Parceiro&rdquo; para criar o primeiro acesso comercial com perfil PARCEIRO.
+                      Clique em &ldquo;Novo Parceiro&rdquo; para criar o primeiro acesso comercial por nome de usuário.
                     </p>
                   </td>
                 </tr>
@@ -419,8 +508,8 @@ export function PartnersAdminClient() {
                       <p className="text-[13px] font-medium text-[#0F172A]">
                         {u.name}
                       </p>
-                      <p className="font-mono-num text-[11px] text-[#64748B]">
-                        {u.email}
+                      <p className="font-mono text-[11px] text-[#64748B]">
+                        @{u.username}
                       </p>
                     </td>
 
@@ -513,11 +602,11 @@ export function PartnersAdminClient() {
         </div>
       </div>
 
-      {/* Drawer: Cadastrar Novo Parceiro */}
+      {/* Drawer: Cadastrar Novo Parceiro (apenas 3 campos, sem e-mail) */}
       <SlideOverDrawer
         open={createOpen}
         title="Novo Parceiro Comercial"
-        subtitle="Cria acesso individual com senha criptografada (scrypt) no FRdoc HQ."
+        subtitle="Preencha os 3 campos abaixo para liberar o acesso e gerar o convite pronto para WhatsApp."
         widthClass="max-w-md"
         onClose={() => setCreateOpen(false)}
         footer={
@@ -536,14 +625,14 @@ export function PartnersAdminClient() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
             >
               {creating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Cadastrar Acesso
+              Cadastrar e Gerar Convite
             </button>
           </div>
         }
       >
         <form
           id="create-partner-form"
-          onSubmit={handleCreateUser}
+          onSubmit={handleCreatePartner}
           className="space-y-4"
         >
           {createError && (
@@ -559,25 +648,53 @@ export function PartnersAdminClient() {
             <input
               type="text"
               required
+              autoFocus
               value={newName}
-              onChange={(e) => setNewName(e.target.value)}
+              onChange={(e) => handleNameChange(e.target.value)}
               placeholder="Ex.: Mariana Silva"
-              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669]"
+              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#0F172A]">
-              E-mail de Acesso *
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label className="text-xs font-medium text-[#0F172A]">
+                Nome de usuário (username) *
+              </label>
+              {usernameEdited && newName.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsernameEdited(false);
+                    setNewUsername(suggestUsernameFromName(newName));
+                  }}
+                  className="text-[11px] font-medium text-[#059669] hover:underline"
+                >
+                  Sugerir do nome
+                </button>
+              )}
+            </div>
             <input
-              type="email"
+              type="text"
               required
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-              placeholder="parceiro@empresa.com.br"
-              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669]"
+              value={newUsername}
+              onChange={(e) => handleUsernameChange(e.target.value)}
+              onBlur={() => setNewUsername((prev) => normalizeUsername(prev))}
+              placeholder="Ex.: mariana.silva"
+              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
             />
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Preenchido automaticamente em minúsculas e sem acentos.
+              {normalizedPreview && (
+                <>
+                  {" "}
+                  Login:{" "}
+                  <span className="font-mono font-medium text-[#0F172A]">
+                    {normalizedPreview}
+                  </span>
+                </>
+              )}
+            </p>
           </div>
 
           <div>
@@ -587,57 +704,24 @@ export function PartnersAdminClient() {
               </label>
               <button
                 type="button"
-                onClick={() => setNewPassword(generateStrongPassword(12))}
+                onClick={() => setNewPassword(generateStrongPassword(10))}
                 className="text-[11px] font-medium text-[#059669] hover:underline"
               >
                 Gerar nova
               </button>
             </div>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="flex-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm text-[#0F172A] outline-none focus:border-[#059669]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText(
-                    "new_creds",
-                    `Acesso FRdoc HQ (Parceiro)\nE-mail: ${newEmail.trim().toLowerCase()}\nSenha inicial: ${newPassword}`
-                  )
-                }
-                title="Copiar credenciais para enviar ao parceiro"
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] hover:bg-slate-100"
-              >
-                {copiedKey === "new_creds" ? (
-                  <Check className="h-3.5 w-3.5 text-[#059669]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-[#64748B]" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-[#0F172A]">
-              Perfil de Acesso
-            </label>
-            <select
-              value={newRole}
-              onChange={(e) =>
-                setNewRole(e.target.value as "PARCEIRO" | "ADMIN")
-              }
-              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669]"
-            >
-              <option value="PARCEIRO">
-                PARCEIRO (Painel restrito: Indicações, Propostas e Comissões 15%)
-              </option>
-              <option value="ADMIN">ADMIN (Acesso administrativo completo)</option>
-            </select>
+            <input
+              type="text"
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
+            />
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              Ao salvar, a mensagem pronta de WhatsApp já aparecerá preenchida
+              com o nome, usuário e senha para envio em 1 clique.
+            </p>
           </div>
         </form>
       </SlideOverDrawer>
@@ -646,7 +730,7 @@ export function PartnersAdminClient() {
       <SlideOverDrawer
         open={Boolean(resetTarget)}
         title={`Redefinir Senha — ${resetTarget?.name ?? ""}`}
-        subtitle={resetTarget?.email ?? ""}
+        subtitle={resetTarget ? `@${resetTarget.username}` : ""}
         widthClass="max-w-md"
         onClose={() => setResetTarget(null)}
         footer={
@@ -665,7 +749,7 @@ export function PartnersAdminClient() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
             >
               {resetting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Salvar Nova Senha
+              Salvar e Gerar Mensagem
             </button>
           </div>
         }
@@ -688,46 +772,163 @@ export function PartnersAdminClient() {
               </label>
               <button
                 type="button"
-                onClick={() => setResetPassword(generateStrongPassword(12))}
+                onClick={() => setResetPassword(generateStrongPassword(10))}
                 className="text-[11px] font-medium text-[#059669] hover:underline"
               >
                 Gerar nova
               </button>
             </div>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                required
-                minLength={8}
-                value={resetPassword}
-                onChange={(e) => setResetPassword(e.target.value)}
-                className="flex-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm text-[#0F172A] outline-none focus:border-[#059669]"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  void copyText(
-                    "reset_creds",
-                    `Nova senha FRdoc HQ\nE-mail: ${resetTarget?.email ?? ""}\nSenha: ${resetPassword}`
-                  )
-                }
-                title="Copiar nova senha"
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] hover:bg-slate-100"
-              >
-                {copiedKey === "reset_creds" ? (
-                  <Check className="h-3.5 w-3.5 text-[#059669]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-[#64748B]" />
-                )}
-              </button>
-            </div>
+            <input
+              type="text"
+              required
+              minLength={8}
+              value={resetPassword}
+              onChange={(e) => setResetPassword(e.target.value)}
+              className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
+            />
           </div>
 
           <p className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] text-[#64748B]">
-            Ao salvar, a senha anterior deixa de funcionar imediatamente. Envie a nova senha ao parceiro para que ele possa acessar e alterá-la em &ldquo;Minha Senha&rdquo;.
+            Ao salvar, a senha anterior deixa de funcionar imediatamente e a
+            mensagem pronta de WhatsApp será exibida com as novas credenciais.
           </p>
         </form>
       </SlideOverDrawer>
+
+      {/* Modal pós-cadastro / pós-redefinição com convite automático para WhatsApp */}
+      {inviteModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="whatsapp-invite-modal-title"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-xl">
+            {/* Cabeçalho do Modal */}
+            <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] px-5 py-4">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669]">
+                  <CheckCircle2 className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2
+                    id="whatsapp-invite-modal-title"
+                    className="text-sm font-semibold text-[#0F172A]"
+                  >
+                    {inviteModal.mode === "created"
+                      ? "Parceiro cadastrado — mensagem pronta para WhatsApp"
+                      : "Senha redefinida — mensagem pronta para WhatsApp"}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Copie e envie o convite abaixo diretamente para{" "}
+                    <strong className="text-[#0F172A]">
+                      {inviteModal.name}
+                    </strong>
+                    .
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteModal(null)}
+                aria-label="Fechar"
+                className="rounded-lg p-1.5 text-[#64748B] transition hover:bg-slate-100 hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Corpo do Modal */}
+            <div className="space-y-4 overflow-y-auto px-5 py-4">
+              <div className="grid grid-cols-1 gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 sm:grid-cols-3">
+                <div>
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-[#64748B]">
+                    Parceiro
+                  </p>
+                  <p className="mt-0.5 truncate text-xs font-semibold text-[#0F172A]">
+                    {inviteModal.name}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-[#64748B]">
+                    Usuário
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#0F172A]">
+                    {inviteModal.username}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-medium uppercase tracking-wide text-[#64748B]">
+                    Senha inicial
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-xs font-semibold text-[#059669]">
+                    {inviteModal.password}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#0F172A]">
+                    Mensagem automática para WhatsApp
+                  </span>
+                  {copiedInvite && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#059669]">
+                      <Check className="h-3 w-3" />
+                      Copiada para a área de transferência
+                    </span>
+                  )}
+                </div>
+                <pre className="max-h-72 overflow-y-auto rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 font-sans text-xs leading-relaxed whitespace-pre-wrap text-[#0F172A] select-all">
+                  {inviteMessage}
+                </pre>
+              </div>
+            </div>
+
+            {/* Rodapé do Modal */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setInviteModal(null)}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+              >
+                Fechar
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-[#059669] transition hover:bg-emerald-100"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  Abrir no WhatsApp
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInviteMessage()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  {copiedInvite ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      Mensagem Copiada!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copiar mensagem para WhatsApp
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
