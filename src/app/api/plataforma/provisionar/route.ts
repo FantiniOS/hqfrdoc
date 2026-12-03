@@ -4,6 +4,10 @@ import { z } from "zod";
 import { requireAdminApiSession } from "@/lib/auth-server";
 import { HEX_COLOR_REGEX } from "@/lib/color";
 import {
+  LOGO_SERVER_MAX_DATA_URI_LENGTH,
+  validateLogoValue,
+} from "@/lib/logo";
+import {
   platformErrorResponse,
   provisionPlatformClinic,
   type ProvisionClinicPayload,
@@ -65,7 +69,23 @@ const provisionSchema = z.object({
       .regex(HEX_COLOR_REGEX, "Cor primária deve estar no formato #RRGGBB.")
       .optional()
   ),
-  logo_url: z.preprocess(emptyToUndefined, z.string().trim().max(500).optional()),
+  logo_url: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .max(
+        LOGO_SERVER_MAX_DATA_URI_LENGTH,
+        "A imagem do logo excede o tamanho máximo permitido."
+      )
+      .superRefine((val, ctx) => {
+        const err = validateLogoValue(val);
+        if (err) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+        }
+      })
+      .optional()
+  ),
   whatsapp: z.preprocess(emptyToUndefined, z.string().trim().max(30).optional()),
   diretoria: z.object({
     nome: z.string().trim().min(2, "Informe o nome da Diretoria.").max(160),

@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
+import { ClinicLogoUpload } from "@/components/ClinicLogoUpload";
 import { PLATFORM_PLAN_OPTIONS } from "@/components/ProvisionClinicModal";
 import {
   DEFAULT_PRIMARY_COLOR,
@@ -17,6 +18,7 @@ import {
   normalizeHexColor,
   toColorPickerValue,
 } from "@/lib/color";
+import { validateLogoValue } from "@/lib/logo";
 import type {
   PlatformTenant,
   PlatformTenantStatus,
@@ -340,6 +342,7 @@ export function EditTenantModal({
   );
   const [whatsapp, setWhatsapp] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [logoProcessing, setLogoProcessing] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -355,6 +358,7 @@ export function EditTenantModal({
     setPickerColor(toColorPickerValue(initialColor));
     setWhatsapp(tenant.whatsapp ?? "");
     setLogoUrl(tenant.logo_url ?? "");
+    setLogoProcessing(false);
     setSaving(false);
     setValidationError(null);
     setApiError(null);
@@ -394,7 +398,7 @@ export function EditTenantModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!tenant) return;
+    if (!tenant || logoProcessing) return;
 
     setValidationError(null);
     setApiError(null);
@@ -417,11 +421,15 @@ export function EditTenantModal({
     setPickerColor(normalizedColor.toLowerCase());
 
     const cleanLogoUrl = logoUrl.trim();
-    if (cleanLogoUrl && !/^(https?:\/\/|\/)/i.test(cleanLogoUrl)) {
-      setValidationError(
-        "A URL do logo deve iniciar com https://, http:// ou /."
-      );
-      return;
+    const initialLogoUrl = (tenant.logo_url ?? "").trim();
+    const logoChanged = cleanLogoUrl !== initialLogoUrl;
+
+    if (logoChanged && cleanLogoUrl) {
+      const logoErr = validateLogoValue(cleanLogoUrl);
+      if (logoErr) {
+        setValidationError(logoErr);
+        return;
+      }
     }
 
     const cleanWhatsapp = whatsapp.trim();
@@ -438,10 +446,8 @@ export function EditTenantModal({
       payload.whatsapp = null;
     }
 
-    if (cleanLogoUrl) {
-      payload.logo_url = cleanLogoUrl;
-    } else if (tenant.logo_url) {
-      payload.logo_url = null;
+    if (logoChanged) {
+      payload.logo_url = cleanLogoUrl || null;
     }
 
     setSaving(true);
@@ -619,34 +625,33 @@ export function EditTenantModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                WhatsApp
-              </label>
-              <input
-                type="text"
-                value={whatsapp}
-                onChange={(e) => setWhatsapp(e.target.value)}
-                placeholder="(31) 99999-9999"
-                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                URL do Logo
-              </label>
-              <input
-                type="text"
-                inputMode="url"
-                value={logoUrl}
-                onChange={(e) => setLogoUrl(e.target.value)}
-                placeholder="https://cdn.clinica.com.br/logo.png"
-                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-              />
-            </div>
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-medium text-slate-700">
+              WhatsApp
+            </label>
+            <input
+              type="text"
+              value={whatsapp}
+              onChange={(e) => setWhatsapp(e.target.value)}
+              placeholder="(31) 99999-9999"
+              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+            />
           </div>
+
+          <ClinicLogoUpload
+            key={tenant.slug}
+            value={logoUrl}
+            onChange={(nextValue) => {
+              setLogoUrl(nextValue);
+              setValidationError(null);
+            }}
+            clinicName={nome || tenant.nome}
+            primaryColor={corPrimaria}
+            label="Logo da Clínica"
+            hadInitialLogo={Boolean((tenant.logo_url ?? "").trim())}
+            disabled={saving}
+            onProcessingChange={setLogoProcessing}
+          />
 
           {validationError && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
@@ -667,7 +672,7 @@ export function EditTenantModal({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || logoProcessing}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

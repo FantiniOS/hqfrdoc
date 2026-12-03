@@ -17,12 +17,14 @@ import {
   X,
 } from "lucide-react";
 import type { ClinicRecord } from "@/components/ClinicModal";
+import { ClinicLogoUpload } from "@/components/ClinicLogoUpload";
 import {
   DEFAULT_PRIMARY_COLOR,
   formatHexColorInput,
   normalizeHexColor,
   toColorPickerValue,
 } from "@/lib/color";
+import { validateLogoValue } from "@/lib/logo";
 import type {
   PlatformTenant,
   ProvisionClinicPayload,
@@ -145,6 +147,7 @@ export function ProvisionClinicModal({
   );
   const [whatsapp, setWhatsapp] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
+  const [logoProcessing, setLogoProcessing] = useState(false);
 
   const [diretoriaNome, setDiretoriaNome] = useState("");
   const [diretoriaEmail, setDiretoriaEmail] = useState("");
@@ -160,6 +163,7 @@ export function ProvisionClinicModal({
     if (!open) return;
 
     setSubmitting(false);
+    setLogoProcessing(false);
     setValidationError(null);
     setApiError(null);
     setResult(null);
@@ -269,6 +273,7 @@ export function ProvisionClinicModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (logoProcessing) return;
     setValidationError(null);
     setApiError(null);
 
@@ -309,13 +314,22 @@ export function ProvisionClinicModal({
       return;
     }
 
+    const cleanLogoUrl = logoUrl.trim();
+    if (cleanLogoUrl) {
+      const logoErr = validateLogoValue(cleanLogoUrl);
+      if (logoErr) {
+        setValidationError(logoErr);
+        return;
+      }
+    }
+
     const payload: ProvisionClinicPayload = {
       slug: finalSlug,
       nome: nome.trim(),
       plano,
       cor_primaria: normalizedColor,
       whatsapp: whatsapp.trim() || undefined,
-      logo_url: logoUrl.trim() || undefined,
+      logo_url: cleanLogoUrl || undefined,
       diretoria: {
         nome: diretoriaNome.trim(),
         email: diretoriaEmail.trim().toLowerCase(),
@@ -749,7 +763,7 @@ export function ProvisionClinicModal({
                   </div>
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-medium text-slate-700">
                     WhatsApp (opcional)
                   </label>
@@ -762,16 +776,20 @@ export function ProvisionClinicModal({
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    URL do Logo (opcional)
-                  </label>
-                  <input
-                    type="url"
+                <div className="sm:col-span-2">
+                  <ClinicLogoUpload
+                    key={clinic?.id ?? "new-environment"}
                     value={logoUrl}
-                    onChange={(e) => setLogoUrl(e.target.value)}
-                    placeholder="https://cdn.clinica.com.br/logo.png"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                    onChange={(nextValue) => {
+                      setLogoUrl(nextValue);
+                      setValidationError(null);
+                    }}
+                    clinicName={nome}
+                    primaryColor={corPrimaria}
+                    label="Logo da Clínica"
+                    optional
+                    disabled={submitting}
+                    onProcessingChange={setLogoProcessing}
                   />
                 </div>
               </div>
@@ -905,7 +923,7 @@ export function ProvisionClinicModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting || Boolean(liveSlugWarning)}
+                disabled={submitting || logoProcessing || Boolean(liveSlugWarning)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
               >
                 {submitting ? (

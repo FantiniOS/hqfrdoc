@@ -4,6 +4,10 @@ import { z } from "zod";
 import { requireAdminApiSession } from "@/lib/auth-server";
 import { HEX_COLOR_REGEX, normalizeHexColor } from "@/lib/color";
 import {
+  LOGO_SERVER_MAX_DATA_URI_LENGTH,
+  validateLogoValue,
+} from "@/lib/logo";
+import {
   platformErrorResponse,
   updatePlatformTenant,
   type UpdateTenantPayload,
@@ -40,7 +44,23 @@ const updateSchema = z
         .regex(HEX_COLOR_REGEX, "Cor primária deve estar no formato #RRGGBB.")
         .nullable()
     ),
-    logo_url: nullableTrimmed(500),
+    logo_url: z.preprocess(
+      (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+      z
+        .string()
+        .trim()
+        .max(
+          LOGO_SERVER_MAX_DATA_URI_LENGTH,
+          "A imagem do logo excede o tamanho máximo permitido."
+        )
+        .superRefine((val, ctx) => {
+          const err = validateLogoValue(val);
+          if (err) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+          }
+        })
+        .nullable()
+    ),
     whatsapp: nullableTrimmed(30),
   })
   .partial()

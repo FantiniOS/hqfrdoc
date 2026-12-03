@@ -376,6 +376,7 @@ async function platformRequest<T>(
     status === 404 ||
     status === 405 ||
     status === 409 ||
+    status === 413 ||
     status === 422
   ) {
     const defaultCode =
@@ -385,13 +386,17 @@ async function platformRequest<T>(
           ? "NOT_FOUND"
           : status === 405
             ? "METHOD_NOT_ALLOWED"
-            : "INVALID_REQUEST";
+            : status === 413
+              ? "PAYLOAD_TOO_LARGE"
+              : "INVALID_REQUEST";
+    const defaultMessage =
+      status === 413
+        ? "HTTP 413 da VPS: o payload enviado excedeu o limite aceito pela plataforma. Tente uma imagem de logo mais leve."
+        : `HTTP ${status} da VPS: requisição recusada pela plataforma.`;
     throw new PlatformApiError(
       status,
       safeUpstreamCode(data, defaultCode),
-      upstreamMsg
-        ? `HTTP ${status} da VPS: ${upstreamMsg}`
-        : `HTTP ${status} da VPS: requisição recusada pela plataforma.`,
+      upstreamMsg ? `HTTP ${status} da VPS: ${upstreamMsg}` : defaultMessage,
       status
     );
   }
