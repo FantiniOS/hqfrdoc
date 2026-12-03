@@ -13,6 +13,9 @@ export default async function HqLayout({
   if (!session) {
     redirect("/login?expired=1");
   }
+  if (session.role === "INVESTOR") {
+    redirect("/investidor");
+  }
 
   return (
     <HqShell username={session.name || session.sub} role={session.role}>

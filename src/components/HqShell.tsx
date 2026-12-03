@@ -7,6 +7,7 @@ import {
   Building2,
   FileText,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -22,6 +23,7 @@ const ADMIN_NAV_ITEMS = [
   { href: "/clinicas", label: "Clínicas", icon: Building2 },
   { href: "/propostas", label: "Propostas", icon: FileText },
   { href: "/financeiro", label: "Financeiro", icon: Receipt },
+  { href: "/investidores", label: "Investidores", icon: Landmark },
   { href: "/parceiros", label: "Usuários / Parceiros", icon: Users },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
@@ -168,8 +170,10 @@ export function HqShell({
             </button>
           </div>
           <nav
-            className={`grid border-t border-[#E2E8F0] px-2 py-1.5 ${
-              isPartner ? "grid-cols-4" : "grid-cols-6"
+            className={`border-t border-[#E2E8F0] px-2 py-1.5 ${
+              isPartner
+                ? "grid grid-cols-4"
+                : "flex items-center gap-1 overflow-x-auto"
             }`}
           >
             {navItems.map((item) => {
@@ -180,8 +184,8 @@ export function HqShell({
                   key={item.href}
                   href={item.href}
                   className={`flex flex-col items-center gap-0.5 rounded-md py-1 text-[10px] font-medium ${
-                    active ? "text-[#059669]" : "text-[#64748B]"
-                  }`}
+                    isPartner ? "" : "min-w-[68px] shrink-0 px-1.5"
+                  } ${active ? "text-[#059669]" : "text-[#64748B]"}`}
                 >
                   <Icon className="h-4 w-4" />
                   <span className="max-w-full truncate px-0.5">

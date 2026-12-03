@@ -299,3 +299,182 @@ model HqSettings {
 
   updatedAt                 DateTime @updatedAt
 }
+
+// ============================================================================
+// MÓDULO DE INVESTIDORES E PORTAL DO INVESTIDOR (READ-ONLY)
+// ============================================================================
+
+enum InvestorAgreementType {
+  MUTUO_CONVERSIVEL
+  REVENUE_SHARE
+  EMPRESTIMO_RETORNO_FIXO
+  PARTICIPACAO
+}
+
+enum ContributionStatus {
+  CONFIRMADO
+  PREVISTO
+}
+
+enum ExpenseCategory {
+  INFRAESTRUTURA
+  DESENVOLVIMENTO
+  JURIDICO_INPI
+  MARKETING_COMERCIAL
+  OPERACIONAL
+  OUTROS
+}
+
+enum DocumentCategory {
+  CONTRATO
+  TERMO_ADITIVO
+  RELATORIO
+  BALANCETE
+  OUTROS
+}
+
+enum MilestoneCategory {
+  PRODUTO
+  COMERCIAL
+  INFRAESTRUTURA
+  JURIDICO
+  FINANCEIRO
+}
+
+enum MilestoneStatus {
+  CONCLUIDO
+  EM_ANDAMENTO
+}
+
+model Investor {
+  id                     String                @id @default(cuid())
+  nome                   String
+  email                  String                @unique
+  documento              String?
+  telefone               String?
+  passwordHash           String
+  ativo                  Boolean               @default(true)
+  exibirMetricasNegocio  Boolean               @default(false)
+  ultimoAcessoEm         DateTime?
+
+  // Acordo contratual (totalmente editável pelo Admin)
+  modalidadeAcordo       InvestorAgreementType @default(MUTUO_CONVERSIVEL)
+  percentualParticipacao Decimal?              @db.Decimal(6, 2)
+  percentualRevenueShare Decimal?              @db.Decimal(6, 2)
+  taxaRetornoFixo        Decimal?              @db.Decimal(6, 2)
+  metaPaybackValor       Decimal?              @db.Decimal(14, 2)
+  dataInicioAcordo       DateTime?
+  resumoCondicoes        String?               @db.Text
+
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+
+  aportes                InvestorContribution[]
+  aplicacoes             InvestorExpense[]
+  repasses               InvestorPayout[]
+  documentos             InvestorDocument[]
+
+  @@index([ativo])
+  @@index([modalidadeAcordo])
+  @@index([createdAt])
+}
+
+model InvestorContribution {
+  id               String             @id @default(cuid())
+  investorId       String
+  investor         Investor           @relation(fields: [investorId], references: [id], onDelete: Cascade)
+
+  dataAporte       DateTime
+  valor            Decimal            @db.Decimal(14, 2)
+  descricao        String
+  status           ContributionStatus @default(CONFIRMADO)
+
+  comprovanteNome  String?
+  comprovanteMime  String?
+  comprovanteDados Bytes?
+
+  createdAt        DateTime           @default(now())
+
+  @@index([investorId])
+  @@index([dataAporte])
+  @@index([status])
+}
+
+model InvestorExpense {
+  id               String          @id @default(cuid())
+  investorId       String?
+  investor         Investor?       @relation(fields: [investorId], references: [id], onDelete: SetNull)
+
+  visivelNoPortal  Boolean         @default(true)
+  dataAplicacao    DateTime
+  categoria        ExpenseCategory @default(OPERACIONAL)
+  descricao        String
+  fornecedor       String?
+  valor            Decimal         @db.Decimal(14, 2)
+
+  comprovanteNome  String?
+  comprovanteMime  String?
+  comprovanteDados Bytes?
+
+  createdAt        DateTime        @default(now())
+
+  @@index([investorId])
+  @@index([visivelNoPortal])
+  @@index([dataAplicacao])
+  @@index([categoria])
+}
+
+model InvestorPayout {
+  id               String   @id @default(cuid())
+  investorId       String
+  investor         Investor @relation(fields: [investorId], references: [id], onDelete: Cascade)
+
+  dataRepasse      DateTime
+  valor            Decimal  @db.Decimal(14, 2)
+  referencia       String
+
+  comprovanteNome  String?
+  comprovanteMime  String?
+  comprovanteDados Bytes?
+
+  createdAt        DateTime @default(now())
+
+  @@index([investorId])
+  @@index([dataRepasse])
+}
+
+model InvestorDocument {
+  id            String           @id @default(cuid())
+  investorId    String?
+  investor      Investor?        @relation(fields: [investorId], references: [id], onDelete: SetNull)
+
+  titulo        String
+  categoria     DocumentCategory @default(RELATORIO)
+  dataDocumento DateTime
+
+  arquivoNome   String
+  arquivoMime   String
+  arquivoDados  Bytes
+
+  createdAt     DateTime         @default(now())
+
+  @@index([investorId])
+  @@index([categoria])
+  @@index([dataDocumento])
+}
+
+model OperationalMilestone {
+  id              String            @id @default(cuid())
+  dataMarco       DateTime
+  titulo          String
+  descricao       String            @db.Text
+  categoria       MilestoneCategory @default(PRODUTO)
+  status          MilestoneStatus   @default(CONCLUIDO)
+  visivelNoPortal Boolean           @default(true)
+
+  createdAt       DateTime          @default(now())
+
+  @@index([dataMarco])
+  @@index([visivelNoPortal])
+  @@index([status])
+}

@@ -39,15 +39,18 @@ function LoginForm() {
           ? data.defaultRedirect
           : "/";
       const safeNext =
-        data.role === "PARCEIRO"
-          ? rawNext &&
-            (rawNext.startsWith("/parceiro") || rawNext.startsWith("/propostas")) &&
-            !rawNext.startsWith("//")
-            ? rawNext
-            : defaultDest
-          : rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
-            ? rawNext
-            : defaultDest;
+        data.role === "INVESTOR"
+          ? "/investidor"
+          : data.role === "PARCEIRO"
+            ? rawNext &&
+              (rawNext.startsWith("/parceiro") ||
+                rawNext.startsWith("/propostas")) &&
+              !rawNext.startsWith("//")
+              ? rawNext
+              : defaultDest
+            : rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
+              ? rawNext
+              : defaultDest;
 
       router.replace(safeNext);
       router.refresh();

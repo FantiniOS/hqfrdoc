@@ -110,8 +110,90 @@ export type LoginResult =
   | { ok: false; reason: "misconfigured" | "invalid" | "inactive" };
 
 /**
+ * Gera senha aleatória forte no servidor usando CSPRNG.
+ */
+export function generateStrongPasswordServer(length = 12): string {
+  const alphabet =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*";
+  let result = "";
+  for (let i = 0; i < length; i++) {
+    result += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  return result;
+}
+
+/**
+ * Autentica exclusivamente um Investidor cadastrado na tabela Investor (por e-mail e senha).
+ */
+export async function authenticateInvestorCredentials(
+  emailInput: string,
+  password: string
+): Promise<LoginResult> {
+  const normalizedEmail = emailInput.trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    return { ok: false, reason: "invalid" };
+  }
+
+  try {
+    const investor = await prisma.investor.findUnique({
+      where: { email: normalizedEmail },
+      select: {
+        id: true,
+        nome: true,
+        email: true,
+        passwordHash: true,
+        ativo: true,
+      },
+    });
+
+    if (!investor) {
+      return { ok: false, reason: "invalid" };
+    }
+
+    const passwordMatches = await verifyPasswordHash(
+      password,
+      investor.passwordHash
+    );
+    if (!passwordMatches) {
+      return { ok: false, reason: "invalid" };
+    }
+
+    if (!investor.ativo) {
+      return { ok: false, reason: "inactive" };
+    }
+
+    try {
+      await prisma.investor.update({
+        where: { id: investor.id },
+        data: { ultimoAcessoEm: new Date() },
+      });
+    } catch (updateErr) {
+      console.error(
+        "[auth-server] Falha ao atualizar ultimoAcessoEm do investidor:",
+        updateErr
+      );
+    }
+
+    return {
+      ok: true,
+      session: {
+        sub: investor.email,
+        uid: investor.id,
+        name: investor.nome,
+        role: "INVESTOR",
+        isEnvOwner: false,
+      },
+    };
+  } catch (err) {
+    console.error("[auth-server] Erro ao consultar tabela Investor no login:", err);
+    return { ok: false, reason: "invalid" };
+  }
+}
+
+/**
  * Autentica tanto o proprietário configurado em .env (HQ_ADMIN_USER / HQ_ADMIN_PASSWORD_HASH)
- * quanto usuários cadastrados na tabela User (ADMIN ou PARCEIRO), bloqueando usuários com ativo = false.
+ * quanto usuários cadastrados na tabela User (ADMIN ou PARCEIRO) ou Investidores (INVESTOR),
+ * bloqueando registros com ativo = false.
  */
 export async function authenticateUserCredentials(
   identifier: string,
@@ -189,6 +271,17 @@ export async function authenticateUserCredentials(
     }
   }
 
+  // 3. Fallback unificado: se informar e-mail de investidor no login geral, autentica como INVESTOR
+  if (normalizedEmail.includes("@")) {
+    const investorCheck = await authenticateInvestorCredentials(
+      normalizedEmail,
+      password
+    );
+    if (investorCheck.ok || investorCheck.reason === "inactive") {
+      return investorCheck;
+    }
+  }
+
   if (ownerCheck.reason === "misconfigured") {
     return { ok: false, reason: "misconfigured" };
   }
@@ -208,6 +301,47 @@ async function resolveVerifiedSession(): Promise<SessionResolution> {
 
   if (!payload) {
     return { status: "unauthenticated" };
+  }
+
+  // Validação LIVE no banco para sessões de INVESTOR
+  if (payload.role === "INVESTOR") {
+    if (!payload.uid) {
+      return { status: "unauthenticated" };
+    }
+    try {
+      const investor = await prisma.investor.findUnique({
+        where: { id: payload.uid },
+        select: {
+          id: true,
+          nome: true,
+          email: true,
+          ativo: true,
+        },
+      });
+
+      if (!investor) {
+        return { status: "unauthenticated" };
+      }
+
+      if (!investor.ativo) {
+        return { status: "inactive" };
+      }
+
+      return {
+        status: "ok",
+        session: {
+          sub: investor.email,
+          uid: investor.id,
+          name: investor.nome,
+          role: "INVESTOR",
+          isEnvOwner: false,
+          ativo: investor.ativo,
+        },
+      };
+    } catch (err) {
+      console.error("[auth-server] Falha ao validar sessão INVESTOR:", err);
+      return { status: "unauthenticated" };
+    }
   }
 
   // Sessão do proprietário (.env) permanece sempre ativa como ADMIN
@@ -310,6 +444,16 @@ export async function requireApiSession(): Promise<
     };
   }
 
+  // Isolamento estrito: rotas administrativas/parceiro do HQ nunca aceitam INVESTOR
+  if (res.session.role === "INVESTOR") {
+    return {
+      session: null,
+      errorResponse: forbiddenResponse(
+        "Acesso negado. Investidores possuem acesso exclusivo ao Portal do Investidor."
+      ),
+    };
+  }
+
   return { session: res.session, errorResponse: null };
 }
 
@@ -332,10 +476,62 @@ export async function requireAdminApiSession(): Promise<
   return { session: auth.session, errorResponse: null };
 }
 
+export async function requireInvestorApiSession(): Promise<
+  | { session: VerifiedSession; investorId: string; errorResponse: null }
+  | { session: null; investorId: null; errorResponse: NextResponse }
+> {
+  const res = await resolveVerifiedSession();
+
+  if (res.status === "inactive") {
+    return {
+      session: null,
+      investorId: null,
+      errorResponse: NextResponse.json(
+        {
+          error:
+            "Seu acesso ao Portal do Investidor está desativado. Contate o administrador.",
+          code: "USER_INACTIVE",
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      ),
+    };
+  }
+
+  if (res.status !== "ok") {
+    return {
+      session: null,
+      investorId: null,
+      errorResponse: NextResponse.json(
+        { error: "Sessão expirada ou não autenticada." },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      ),
+    };
+  }
+
+  if (res.session.role !== "INVESTOR" || !res.session.uid) {
+    return {
+      session: null,
+      investorId: null,
+      errorResponse: forbiddenResponse(
+        "Acesso exclusivo para Investidores autenticados."
+      ),
+    };
+  }
+
+  return {
+    session: res.session,
+    investorId: res.session.uid,
+    errorResponse: null,
+  };
+}
+
 export async function requireAdminPageSession(): Promise<VerifiedSession> {
   const session = await getServerSession();
   if (!session) {
     redirect("/login");
+  }
+  if (session.role === "INVESTOR") {
+    redirect("/investidor");
   }
   if (session.role !== "ADMIN") {
     redirect("/parceiro/indicacoes");
@@ -348,7 +544,26 @@ export async function requireAuthenticatedPageSession(): Promise<VerifiedSession
   if (!session) {
     redirect("/login");
   }
+  if (session.role === "INVESTOR") {
+    redirect("/investidor");
+  }
   return session;
+}
+
+export async function requireInvestorPageSession(): Promise<
+  VerifiedSession & { uid: string }
+> {
+  const session = await getServerSession();
+  if (!session) {
+    redirect("/investidor/login?expired=1");
+  }
+  if (session.role !== "INVESTOR" || !session.uid) {
+    if (session.role === "PARCEIRO") {
+      redirect("/parceiro/indicacoes");
+    }
+    redirect("/investidores");
+  }
+  return { ...session, uid: session.uid };
 }
 
 export function verifyCronAuthorization(request: Request): {

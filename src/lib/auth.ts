@@ -6,7 +6,7 @@ export const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 dias
 const JWT_ISSUER = "frdoc-hq";
 const JWT_AUDIENCE = "frdoc-hq-owner";
 
-export type AppUserRole = "ADMIN" | "PARCEIRO";
+export type AppUserRole = "ADMIN" | "PARCEIRO" | "INVESTOR";
 
 export interface SessionPayload {
   sub: string;
@@ -81,14 +81,29 @@ export async function verifySessionToken(
     }
 
     const rawRole = typeof payload.role === "string" ? payload.role : "";
-    const role: AppUserRole = rawRole === "PARCEIRO" ? "PARCEIRO" : "ADMIN";
     const uid =
       typeof payload.uid === "string" && payload.uid.trim()
         ? payload.uid.trim()
         : null;
-    // Sessões antigas emitidas com role="owner" ou sem uid continuam válidas como owner ADMIN
-    const isEnvOwner =
-      Boolean(payload.isEnvOwner) || rawRole === "owner" || uid === null;
+
+    let role: AppUserRole;
+    let isEnvOwner: boolean;
+
+    if (rawRole === "INVESTOR") {
+      if (!uid) return null;
+      role = "INVESTOR";
+      isEnvOwner = false;
+    } else if (rawRole === "PARCEIRO") {
+      if (!uid) return null;
+      role = "PARCEIRO";
+      isEnvOwner = false;
+    } else {
+      role = "ADMIN";
+      // Sessões antigas emitidas com role="owner" ou sem uid continuam válidas como owner ADMIN
+      isEnvOwner =
+        Boolean(payload.isEnvOwner) || rawRole === "owner" || uid === null;
+    }
+
     const name =
       typeof payload.name === "string" && payload.name.trim()
         ? payload.name.trim()
@@ -110,7 +125,7 @@ export function getSessionCookieOptions() {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict" as const,
+    sameSite: "lax" as const,
     path: "/",
     maxAge: SESSION_DURATION_SECONDS,
   };
@@ -120,7 +135,7 @@ export function getClearSessionCookieOptions() {
   return {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict" as const,
+    sameSite: "lax" as const,
     path: "/",
     maxAge: 0,
   };

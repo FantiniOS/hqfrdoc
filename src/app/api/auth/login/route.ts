@@ -66,7 +66,11 @@ export async function POST(request: Request) {
         user: result.session.name,
         role: result.session.role,
         defaultRedirect:
-          result.session.role === "PARCEIRO" ? "/parceiro/indicacoes" : "/",
+          result.session.role === "INVESTOR"
+            ? "/investidor"
+            : result.session.role === "PARCEIRO"
+              ? "/parceiro/indicacoes"
+              : "/",
       },
       { headers: { "Cache-Control": "no-store" } }
     );

@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
 
-const PUBLIC_EXACT_PAGES = new Set(["/login"]);
-const PUBLIC_EXACT_APIS = new Set(["/api/auth/login", "/api/cron/keep-alive"]);
+const PUBLIC_EXACT_PAGES = new Set(["/login", "/investidor/login"]);
+const PUBLIC_EXACT_APIS = new Set([
+  "/api/auth/login",
+  "/api/investidor/login",
+  "/api/cron/keep-alive",
+]);
 
 function isAllowedPublicTokenRoute(pathname: string): boolean {
   // Páginas públicas exclusivas por token criptográfico
@@ -23,6 +27,11 @@ function isAllowedPublicTokenRoute(pathname: string): boolean {
 function isPartnerForbiddenApi(pathname: string, method: string): boolean {
   // Provisionamento e gestão multi-tenant na VPS — bloqueio total
   if (pathname.startsWith("/api/plataforma")) return true;
+  if (pathname.startsWith("/api/tenants")) return true;
+
+  // Módulo de Investidores e APIs administrativas exclusivas
+  if (pathname.startsWith("/api/admin")) return true;
+  if (pathname.startsWith("/api/investidor")) return true;
 
   // Gestão de usuários/parceiros e configurações globais
   if (pathname.startsWith("/api/users")) return true;
@@ -58,6 +67,35 @@ function isPartnerAllowedPage(pathname: string): boolean {
   return false;
 }
 
+/**
+ * Isolamento estrito do Investidor (somente leitura):
+ * - GET/HEAD apenas em /api/investidor/* (exceto alterar-senha)
+ * - POST apenas em /api/investidor/alterar-senha e /api/auth/logout
+ * - Bloqueio total a /api/admin/*, /api/tenants/*, /api/plataforma/*, /api/clinics/*, /api/users/*, etc.
+ */
+function isInvestorAllowedApi(pathname: string, method: string): boolean {
+  const upper = method.toUpperCase();
+  if (pathname === "/api/auth/logout" && upper === "POST") {
+    return true;
+  }
+  if (pathname === "/api/investidor/alterar-senha" && upper === "POST") {
+    return true;
+  }
+  if (
+    (pathname === "/api/investidor" ||
+      pathname.startsWith("/api/investidor/")) &&
+    pathname !== "/api/investidor/alterar-senha" &&
+    (upper === "GET" || upper === "HEAD")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isInvestorAllowedPage(pathname: string): boolean {
+  return pathname === "/investidor" || pathname.startsWith("/investidor/");
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
@@ -82,15 +120,25 @@ export async function proxy(request: NextRequest) {
       res.cookies.set(SESSION_COOKIE_NAME, "", {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
+        sameSite: "lax",
         path: "/",
         maxAge: 0,
       });
       return res;
     }
     if (session) {
+      if (pathname === "/investidor/login") {
+        if (session.role === "INVESTOR") {
+          return NextResponse.redirect(new URL("/investidor", request.url));
+        }
+        return NextResponse.next();
+      }
       const target =
-        session.role === "PARCEIRO" ? "/parceiro/indicacoes" : "/";
+        session.role === "INVESTOR"
+          ? "/investidor"
+          : session.role === "PARCEIRO"
+            ? "/parceiro/indicacoes"
+            : "/";
       return NextResponse.redirect(new URL(target, request.url));
     }
     return NextResponse.next();
@@ -101,6 +149,20 @@ export async function proxy(request: NextRequest) {
       return NextResponse.json(
         { error: "Não autenticado." },
         { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    if (
+      session.role === "INVESTOR" &&
+      !isInvestorAllowedApi(pathname, request.method)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Acesso negado. Investidores possuem acesso exclusivo somente leitura ao Portal do Investidor.",
+          code: "FORBIDDEN",
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -117,10 +179,26 @@ export async function proxy(request: NextRequest) {
       );
     }
 
+    if (
+      session.role === "ADMIN" &&
+      (pathname === "/api/investidor" || pathname.startsWith("/api/investidor/"))
+    ) {
+      return NextResponse.json(
+        {
+          error: "Rota exclusiva de sessão de Investidor.",
+          code: "FORBIDDEN",
+        },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     return NextResponse.next();
   }
 
   if (!session) {
+    if (isInvestorAllowedPage(pathname)) {
+      return NextResponse.redirect(new URL("/investidor/login", request.url));
+    }
     const loginUrl = new URL("/login", request.url);
     const nextPath = `${pathname}${search}`;
     if (
@@ -133,9 +211,19 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  // Isolamento de páginas no proxy: INVESTOR só pode acessar /investidor
+  if (session.role === "INVESTOR" && !isInvestorAllowedPage(pathname)) {
+    return NextResponse.redirect(new URL("/investidor", request.url));
+  }
+
   // Isolamento de páginas no proxy: PARCEIRO só pode acessar suas páginas permitidas
   if (session.role === "PARCEIRO" && !isPartnerAllowedPage(pathname)) {
     return NextResponse.redirect(new URL("/parceiro/indicacoes", request.url));
+  }
+
+  // ADMIN acessando /investidor é direcionado à gestão administrativa de investidores
+  if (session.role === "ADMIN" && isInvestorAllowedPage(pathname)) {
+    return NextResponse.redirect(new URL("/investidores", request.url));
   }
 
   return NextResponse.next();
