@@ -112,6 +112,13 @@ model Clinic {
   infraCostCents     Int          @default(0)
   technicalNotes     String?      @db.Text
 
+  // Vínculo com ambiente provisionado na VPS (FRdoc Plataforma / frdoc_master)
+  platformTenantId   String?      @unique
+  platformSlug       String?      @unique
+  platformDbName     String?
+  platformUrl        String?
+  provisionedAt      DateTime?
+
   parceiroId         String?
   parceiro           User?        @relation(fields: [parceiroId], references: [id], onDelete: SetNull)
 
@@ -127,6 +134,7 @@ model Clinic {
   @@index([name])
   @@index([contractStatus])
   @@index([parceiroId])
+  @@index([provisionedAt])
 }
 
 enum PropostaStatus {

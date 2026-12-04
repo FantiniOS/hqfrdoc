@@ -1,23 +1,44 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import type { PlanTier } from "@prisma/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Building2,
   Check,
   CheckCircle2,
   Copy,
   Database,
   ExternalLink,
   KeyRound,
+  Link2,
   Loader2,
+  Lock,
+  MapPin,
+  PenLine,
+  RefreshCw,
   Rocket,
+  Search,
   ShieldAlert,
   Smartphone,
+  Sparkles,
   X,
 } from "lucide-react";
 import type { ClinicRecord } from "@/components/ClinicModal";
 import { ClinicLogoUpload } from "@/components/ClinicLogoUpload";
+import {
+  buildTenantLookupMaps,
+  digitsOnly,
+  mapPlanTierToPlatformPlan,
+  normalizeSearchText,
+  PLATFORM_PLAN_OPTIONS,
+  RESERVED_PLATFORM_SLUGS,
+  resolveClinicProvisioningState,
+  sanitizeSlugInput,
+  sanitizeSubdomainToSlug,
+  suggestSlugFromClinic,
+  suggestSlugFromClinicName,
+  validatePlatformSlug,
+} from "@/lib/clinic-provisioning";
 import {
   DEFAULT_PRIMARY_COLOR,
   formatHexColorInput,
@@ -26,99 +47,20 @@ import {
 } from "@/lib/color";
 import { validateLogoValue } from "@/lib/logo";
 import type {
+  HqProvisionClinicPayload,
+  HqProvisionClinicResponse,
   PlatformTenant,
-  ProvisionClinicPayload,
-  ProvisionClinicResponse,
 } from "@/lib/platform-api";
+import { CLINIC_STATUS_META, getClinicPlanMeta } from "@/lib/pricing";
 
-export const RESERVED_PLATFORM_SLUGS = new Set([
-  "www",
-  "api",
-  "app",
-  "hq",
-  "admin",
-  "mail",
-  "ftp",
-  "demo",
-  "master",
-  "postgres",
-  "static",
-  "cdn",
-  "status",
-  "suporte",
-  "docs",
-]);
+export {
+  PLATFORM_PLAN_OPTIONS,
+  RESERVED_PLATFORM_SLUGS,
+  sanitizeSubdomainToSlug,
+  validatePlatformSlug,
+};
 
-export const PLATFORM_PLAN_OPTIONS = [
-  { value: "profissional", label: "Profissional" },
-  { value: "enterprise", label: "Enterprise" },
-  { value: "starter", label: "Starter" },
-  { value: "demo", label: "Demo" },
-] as const;
-
-const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,40}[a-z0-9])?$/;
-
-/**
- * Converte um subdomínio comercial (ex.: "clinica.frdoc.com.br", "https://clinica.frdoc.com.br" ou "Clínica Vida")
- * em um slug limpo compatível com a plataforma (minúsculas, números e hífens).
- */
-export function sanitizeSubdomainToSlug(raw: string | null | undefined): string {
-  if (!raw) return "";
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/\.frdoc\.com\.br.*$/, "")
-    .replace(/\/.*$/, "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 42);
-}
-
-/** Sanitiza em tempo real durante a digitação permitindo hífens intermediários antes de finalizar. */
-function sanitizeSlugInput(raw: string): string {
-  return raw
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, 42);
-}
-
-function mapPlanTierToPlatformPlan(tier?: PlanTier | null): string {
-  switch (tier) {
-    case "SMALL":
-      return "starter";
-    case "ENTERPRISE":
-      return "enterprise";
-    case "MEDIUM":
-    case "LARGE":
-    default:
-      return "profissional";
-  }
-}
-
-export function validatePlatformSlug(slug: string): string | null {
-  const clean = slug.trim().toLowerCase();
-  if (!clean) {
-    return "Informe o subdomínio (slug) da clínica.";
-  }
-  if (clean.startsWith("app-")) {
-    return "Slugs iniciados por 'app-' são reservados para o App PWA dos pacientes.";
-  }
-  if (RESERVED_PLATFORM_SLUGS.has(clean)) {
-    return `O subdomínio "${clean}" é reservado pela plataforma FRdoc.`;
-  }
-  if (!SLUG_REGEX.test(clean)) {
-    return "Use de 3 a 42 caracteres minúsculos (a-z, 0-9 e hífen apenas no meio).";
-  }
-  return null;
-}
+type ProvisionMode = "import" | "manual";
 
 interface ApiErrorState {
   code: string;
@@ -127,17 +69,56 @@ interface ApiErrorState {
   upstreamStatus?: number | null;
 }
 
+function getPendingClinicPriority(status: ClinicRecord["status"]): number {
+  switch (status) {
+    case "PRE_CADASTRO":
+      return 0;
+    case "ONBOARDING":
+      return 1;
+    case "ACTIVE":
+      return 2;
+    case "DELINQUENT":
+      return 3;
+    case "PAUSED":
+      return 4;
+    case "CANCELED":
+      return 5;
+    default:
+      return 6;
+  }
+}
+
 export function ProvisionClinicModal({
   open,
   clinic,
+  clinics,
+  tenants = [],
   onClose,
   onProvisioned,
 }: {
   open: boolean;
   clinic?: ClinicRecord | null;
+  clinics?: ClinicRecord[];
+  tenants?: PlatformTenant[];
   onClose: () => void;
-  onProvisioned: (tenant: PlatformTenant) => void;
+  onProvisioned: (
+    tenant: PlatformTenant,
+    response?: HqProvisionClinicResponse
+  ) => void;
 }) {
+  const wasOpenRef = useRef(false);
+
+  const [mode, setMode] = useState<ProvisionMode>("import");
+  const [selectedClinic, setSelectedClinic] = useState<ClinicRecord | null>(
+    null
+  );
+  const [showClinicPicker, setShowClinicPicker] = useState(true);
+  const [clinicSearch, setClinicSearch] = useState("");
+  const [onlyPending, setOnlyPending] = useState(false);
+
+  const [fetchedClinics, setFetchedClinics] = useState<ClinicRecord[]>([]);
+  const [loadingClinics, setLoadingClinics] = useState(false);
+
   const [nome, setNome] = useState("");
   const [slug, setSlug] = useState("");
   const [plano, setPlano] = useState("profissional");
@@ -148,6 +129,7 @@ export function ProvisionClinicModal({
   const [whatsapp, setWhatsapp] = useState("");
   const [logoUrl, setLogoUrl] = useState("");
   const [logoProcessing, setLogoProcessing] = useState(false);
+  const [logoResetKey, setLogoResetKey] = useState(0);
 
   const [diretoriaNome, setDiretoriaNome] = useState("");
   const [diretoriaEmail, setDiretoriaEmail] = useState("");
@@ -156,11 +138,52 @@ export function ProvisionClinicModal({
   const [submitting, setSubmitting] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<ApiErrorState | null>(null);
-  const [result, setResult] = useState<ProvisionClinicResponse | null>(null);
+  const [result, setResult] = useState<HqProvisionClinicResponse | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
+  const resetFormFields = useCallback((resetLogo = true) => {
+    setNome("");
+    setSlug("");
+    setPlano("profissional");
+    setCorPrimaria(DEFAULT_PRIMARY_COLOR);
+    setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
+    setWhatsapp("");
+    setDiretoriaNome("");
+    setDiretoriaEmail("");
+    setDiretoriaSenha("");
+    if (resetLogo) {
+      setLogoUrl("");
+      setLogoResetKey((prev) => prev + 1);
+    }
+  }, []);
+
+  const applyClinicToForm = useCallback((target: ClinicRecord) => {
+    const displayName =
+      target.name?.trim() || target.legalName?.trim() || "";
+    setNome(displayName);
+    setSlug(suggestSlugFromClinic(target));
+    setPlano(mapPlanTierToPlatformPlan(target.planTier));
+    setCorPrimaria(DEFAULT_PRIMARY_COLOR);
+    setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
+    setWhatsapp(target.whatsapp?.trim() ?? "");
+    setLogoUrl("");
+    setLogoResetKey((prev) => prev + 1);
+    setDiretoriaNome(
+      target.responsibleName?.trim() || target.legalRepName?.trim() || ""
+    );
+    setDiretoriaEmail(target.email?.trim() ?? "");
+    setDiretoriaSenha("");
+  }, []);
+
+  // Inicializa o estado apenas na transição fechado -> aberto (evita apagar a tela de senha única quando a lista de clínicas recarrega no fundo)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
 
     setSubmitting(false);
     setLogoProcessing(false);
@@ -168,31 +191,124 @@ export function ProvisionClinicModal({
     setApiError(null);
     setResult(null);
     setCopiedField(null);
+    setClinicSearch("");
+    setOnlyPending(false);
 
     if (clinic) {
-      setNome(clinic.name ?? "");
-      setSlug(sanitizeSubdomainToSlug(clinic.subdomain));
-      setPlano(mapPlanTierToPlatformPlan(clinic.planTier));
-      setCorPrimaria(DEFAULT_PRIMARY_COLOR);
-      setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
-      setWhatsapp(clinic.whatsapp ?? "");
-      setLogoUrl("");
-      setDiretoriaNome(clinic.responsibleName ?? "");
-      setDiretoriaEmail(clinic.email ?? "");
-      setDiretoriaSenha("");
+      setMode("import");
+      setSelectedClinic(clinic);
+      setShowClinicPicker(false);
+      applyClinicToForm(clinic);
     } else {
-      setNome("");
-      setSlug("");
-      setPlano("profissional");
-      setCorPrimaria(DEFAULT_PRIMARY_COLOR);
-      setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
-      setWhatsapp("");
-      setLogoUrl("");
-      setDiretoriaNome("");
-      setDiretoriaEmail("");
-      setDiretoriaSenha("");
+      setMode("import");
+      setSelectedClinic(null);
+      setShowClinicPicker(true);
+      resetFormFields(true);
     }
-  }, [open, clinic]);
+  }, [open, clinic, applyClinicToForm, resetFormFields]);
+
+  // Fallback para carregar clínicas do HQ caso o modal seja usado sem prop `clinics`
+  useEffect(() => {
+    if (!open || clinics !== undefined) return;
+    let active = true;
+    setLoadingClinics(true);
+    fetch("/api/clinics", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (Array.isArray(data.clinics)) {
+          setFetchedClinics(data.clinics as ClinicRecord[]);
+        }
+      })
+      .catch(() => {
+        // Silencioso: modo manual permanece 100% disponível
+      })
+      .finally(() => {
+        if (active) setLoadingClinics(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, clinics]);
+
+  const availableClinics = useMemo(() => {
+    const base = clinics ?? fetchedClinics;
+    if (clinic && !base.some((c) => c.id === clinic.id)) {
+      return [clinic, ...base];
+    }
+    return base;
+  }, [clinics, fetchedClinics, clinic]);
+
+  const tenantLookups = useMemo(
+    () => buildTenantLookupMaps(tenants),
+    [tenants]
+  );
+
+  const annotatedClinics = useMemo(() => {
+    const items = availableClinics.map((item) => ({
+      clinic: item,
+      provisioning: resolveClinicProvisioningState(item, tenantLookups),
+    }));
+
+    return items.sort((a, b) => {
+      if (a.provisioning.isProvisioned !== b.provisioning.isProvisioned) {
+        return a.provisioning.isProvisioned ? 1 : -1;
+      }
+      if (!a.provisioning.isProvisioned) {
+        const prioDiff =
+          getPendingClinicPriority(a.clinic.status) -
+          getPendingClinicPriority(b.clinic.status);
+        if (prioDiff !== 0) return prioDiff;
+      }
+      return a.clinic.name.localeCompare(b.clinic.name, "pt-BR");
+    });
+  }, [availableClinics, tenantLookups]);
+
+  const clinicCounts = useMemo(() => {
+    let pending = 0;
+    let provisioned = 0;
+    for (const item of annotatedClinics) {
+      if (item.provisioning.isProvisioned) {
+        provisioned += 1;
+      } else {
+        pending += 1;
+      }
+    }
+    return { total: annotatedClinics.length, pending, provisioned };
+  }, [annotatedClinics]);
+
+  const filteredClinicItems = useMemo(() => {
+    const qText = normalizeSearchText(clinicSearch);
+    const qDigits = digitsOnly(clinicSearch);
+
+    return annotatedClinics.filter(({ clinic: c, provisioning }) => {
+      if (onlyPending && provisioning.isProvisioned) return false;
+      if (!qText && !qDigits) return true;
+
+      const textHit =
+        normalizeSearchText(c.name).includes(qText) ||
+        normalizeSearchText(c.legalName).includes(qText) ||
+        normalizeSearchText(c.responsibleName).includes(qText) ||
+        normalizeSearchText(c.email).includes(qText) ||
+        normalizeSearchText(c.subdomain).includes(qText) ||
+        normalizeSearchText(c.platformSlug).includes(qText);
+
+      if (textHit) return true;
+      if (qDigits && digitsOnly(c.cnpj).includes(qDigits)) return true;
+
+      return false;
+    });
+  }, [annotatedClinics, clinicSearch, onlyPending]);
+
+  const selectedClinicProvisioning = useMemo(() => {
+    if (!selectedClinic) return null;
+    return resolveClinicProvisioningState(selectedClinic, tenantLookups);
+  }, [selectedClinic, tenantLookups]);
+
+  const isSelectedClinicAlreadyProvisioned = Boolean(
+    !result && selectedClinic && selectedClinicProvisioning?.isProvisioned
+  );
 
   const normalizedSlug = useMemo(
     () => slug.trim().toLowerCase().replace(/-+$/g, ""),
@@ -203,6 +319,57 @@ export function ProvisionClinicModal({
     if (!slug.trim()) return null;
     return validatePlatformSlug(normalizedSlug);
   }, [slug, normalizedSlug]);
+
+  const suggestedSlugFromCurrentName = useMemo(
+    () => suggestSlugFromClinicName(nome),
+    [nome]
+  );
+
+  const hasAnyManualContent = Boolean(
+    nome.trim() ||
+      slug.trim() ||
+      whatsapp.trim() ||
+      diretoriaNome.trim() ||
+      diretoriaEmail.trim() ||
+      diretoriaSenha.trim() ||
+      logoUrl.trim()
+  );
+
+  function handleSelectClinic(picked: ClinicRecord) {
+    const state = resolveClinicProvisioningState(picked, tenantLookups);
+    if (state.isProvisioned) return;
+
+    setMode("import");
+    setSelectedClinic(picked);
+    setShowClinicPicker(false);
+    setClinicSearch("");
+    setValidationError(null);
+    setApiError(null);
+    applyClinicToForm(picked);
+  }
+
+  function handleClearSelection() {
+    setSelectedClinic(null);
+    setShowClinicPicker(true);
+    setValidationError(null);
+    setApiError(null);
+    resetFormFields(true);
+  }
+
+  function handleSwitchMode(nextMode: ProvisionMode) {
+    if (nextMode === mode) return;
+    setValidationError(null);
+    setApiError(null);
+
+    if (nextMode === "manual") {
+      setMode("manual");
+      setSelectedClinic(null);
+      setShowClinicPicker(false);
+    } else {
+      setMode("import");
+      setShowClinicPicker(!selectedClinic);
+    }
+  }
 
   function handleColorPickerChange(rawValue: string) {
     const normalized = normalizeHexColor(rawValue);
@@ -248,7 +415,7 @@ export function ProvisionClinicModal({
     }
   }
 
-  function buildWhatsAppSummary(res: ProvisionClinicResponse): string {
+  function buildWhatsAppSummary(res: HqProvisionClinicResponse): string {
     const senhaLinha = res.diretoria.senha_temporaria
       ? `🔑 *Senha Temporária:* ${res.diretoria.senha_temporaria} _(exibição única — troca obrigatória no 1º acesso)_`
       : `🔑 *Senha Inicial:* Definida no provisionamento _(troca obrigatória no 1º acesso)_`;
@@ -276,6 +443,13 @@ export function ProvisionClinicModal({
     if (logoProcessing) return;
     setValidationError(null);
     setApiError(null);
+
+    if (isSelectedClinicAlreadyProvisioned) {
+      setValidationError(
+        "A clínica selecionada já possui ambiente provisionado. Escolha uma clínica pendente ou mude para preenchimento manual."
+      );
+      return;
+    }
 
     const finalSlug = normalizedSlug;
     const slugErr = validatePlatformSlug(finalSlug);
@@ -323,7 +497,10 @@ export function ProvisionClinicModal({
       }
     }
 
-    const payload: ProvisionClinicPayload = {
+    const payload: HqProvisionClinicPayload = {
+      ...(mode === "import" && selectedClinic
+        ? { clinicId: selectedClinic.id }
+        : {}),
       slug: finalSlug,
       nome: nome.trim(),
       plano,
@@ -348,10 +525,10 @@ export function ProvisionClinicModal({
       const data = await res.json().catch(() => ({}));
 
       if (res.status === 201 && data?.sucesso) {
-        const created = data as ProvisionClinicResponse;
+        const created = data as HqProvisionClinicResponse;
         setSlug(finalSlug);
         setResult(created);
-        onProvisioned(created.tenant);
+        onProvisioned(created.tenant, created);
         return;
       }
 
@@ -394,8 +571,10 @@ export function ProvisionClinicModal({
     125;
   const pacientesCriados = result?.metricas?.pacientes ?? 0;
 
+  const activeClinicLabel = selectedClinic?.name ?? clinic?.name ?? null;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-xs sm:items-center">
       <div className="my-6 w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
@@ -411,8 +590,8 @@ export function ProvisionClinicModal({
               <h2 className="text-base font-semibold text-slate-900">
                 {result
                   ? "Credenciais de Entrega — Ambiente Provisionado"
-                  : clinic
-                    ? `Provisionar Ambiente — ${clinic.name}`
+                  : activeClinicLabel
+                    ? `Provisionar Ambiente — ${activeClinicLabel}`
                     : "Provisionar Novo Ambiente na Plataforma"}
               </h2>
               <p className="text-xs text-slate-500">
@@ -436,6 +615,42 @@ export function ProvisionClinicModal({
         {result ? (
           /* ================= TELA DE CREDENCIAIS DE ENTREGA (201) ================= */
           <div className="space-y-5 p-6">
+            {/* Confirmação ou aviso do vínculo automático no HQ */}
+            {result.hqSync?.synced === true && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
+                <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <div>
+                  <p className="font-semibold">
+                    Clínica vinculada automaticamente no FRdoc HQ (sem duplicidade)
+                  </p>
+                  <p className="mt-0.5 text-emerald-800">
+                    O registro{" "}
+                    <strong>{result.linkedClinic?.name ?? result.tenant.nome}</strong>{" "}
+                    foi atualizado com subdomínio{" "}
+                    <span className="font-mono font-semibold">
+                      {result.linkedClinic?.subdomain ??
+                        `${result.tenant.slug}.frdoc.com.br`}
+                    </span>
+                    , referência do ambiente e data de provisionamento.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {result.hqSync?.synced === false && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <div>
+                  <p className="font-semibold">
+                    Ambiente criado na VPS, mas vínculo no HQ requer atenção
+                  </p>
+                  <p className="mt-0.5 text-amber-800">
+                    {result.hqSync.warning}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Alerta amarelo de exibição única */}
             <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
@@ -668,6 +883,424 @@ export function ProvisionClinicModal({
         ) : (
           /* ================= FORMULÁRIO DE PROVISIONAMENTO ================= */
           <form onSubmit={handleSubmit} className="space-y-5 p-6">
+            {/* Bloco Superior: Origem dos Dados (Importar do HQ vs Preencher manualmente) */}
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="text-xs font-semibold tracking-wider text-slate-700 uppercase">
+                    Origem do Cadastro
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Importe uma clínica do HQ para preenchimento automático e vínculo sem duplicidade.
+                  </p>
+                </div>
+
+                <div className="inline-flex self-start rounded-lg border border-slate-200 bg-white p-0.5 sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode("import")}
+                    disabled={submitting}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                      mode === "import"
+                        ? "bg-emerald-600 text-white shadow-xs"
+                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    }`}
+                  >
+                    <Building2 className="h-3.5 w-3.5" />
+                    <span>Importar do HQ</span>
+                    {clinicCounts.pending > 0 && (
+                      <span
+                        className={`rounded px-1.5 py-0.2 font-mono font-mono-num text-[10px] ${
+                          mode === "import"
+                            ? "bg-emerald-700/80 text-white"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {clinicCounts.pending}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode("manual")}
+                    disabled={submitting}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                      mode === "manual"
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                    }`}
+                  >
+                    <PenLine className="h-3.5 w-3.5" />
+                    <span>Preencher manualmente</span>
+                  </button>
+                </div>
+              </div>
+
+              {mode === "import" ? (
+                <div className="space-y-3">
+                  {/* Cartão da clínica selecionada */}
+                  {selectedClinic && (
+                    <div
+                      className={`rounded-xl border bg-white p-3.5 shadow-2xs ${
+                        isSelectedClinicAlreadyProvisioned
+                          ? "border-amber-300"
+                          : "border-emerald-200"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                isSelectedClinicAlreadyProvisioned
+                                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                                  : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              }`}
+                            >
+                              {isSelectedClinicAlreadyProvisioned ? (
+                                <Lock className="h-3 w-3" />
+                              ) : (
+                                <Link2 className="h-3 w-3" />
+                              )}
+                              {isSelectedClinicAlreadyProvisioned
+                                ? "Clínica já possui ambiente vinculado"
+                                : "Importada do HQ · Vínculo automático"}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                CLINIC_STATUS_META[selectedClinic.status]
+                                  .badgeClass
+                              }`}
+                            >
+                              {CLINIC_STATUS_META[selectedClinic.status].label}
+                            </span>
+                          </div>
+
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {selectedClinic.name}
+                          </p>
+                          {selectedClinic.legalName &&
+                            selectedClinic.legalName.trim() !==
+                              selectedClinic.name.trim() && (
+                              <p className="truncate text-[11px] text-slate-500">
+                                Razão Social: {selectedClinic.legalName}
+                              </p>
+                            )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowClinicPicker((prev) => !prev)
+                            }
+                            disabled={submitting}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            <RefreshCw className="h-3 w-3 text-slate-500" />
+                            {showClinicPicker ? "Fechar lista" : "Trocar clínica"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClearSelection}
+                            disabled={submitting}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                          >
+                            <X className="h-3 w-3" />
+                            Limpar
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Resumo cadastral da clínica importada */}
+                      <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1.5 border-t border-slate-100 pt-2.5 text-[11px] text-slate-600 sm:grid-cols-2">
+                        <div className="truncate">
+                          <span className="font-medium text-slate-400">
+                            CNPJ:{" "}
+                          </span>
+                          <span className="font-mono font-mono-num text-slate-700">
+                            {selectedClinic.cnpj || "Não informado"}
+                          </span>
+                        </div>
+                        <div className="truncate">
+                          <span className="font-medium text-slate-400">
+                            Plano HQ:{" "}
+                          </span>
+                          <span className="font-medium text-slate-700">
+                            {
+                              getClinicPlanMeta(
+                                selectedClinic.planTier,
+                                selectedClinic.activeDoctors
+                              ).label
+                            }{" "}
+                            ({selectedClinic.activeDoctors} méd.)
+                          </span>
+                        </div>
+                        <div className="truncate">
+                          <span className="font-medium text-slate-400">
+                            Responsável:{" "}
+                          </span>
+                          <span className="text-slate-700">
+                            {selectedClinic.responsibleName}
+                          </span>
+                        </div>
+                        <div className="truncate">
+                          <span className="font-medium text-slate-400">
+                            E-mail HQ:{" "}
+                          </span>
+                          {selectedClinic.email ? (
+                            <span className="font-mono text-slate-700">
+                              {selectedClinic.email}
+                            </span>
+                          ) : (
+                            <span className="font-medium text-amber-700">
+                              Não cadastrado (preencha abaixo)
+                            </span>
+                          )}
+                        </div>
+                        {selectedClinic.address && (
+                          <div className="flex items-start gap-1 sm:col-span-2">
+                            <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-slate-400" />
+                            <span className="text-slate-600">
+                              {selectedClinic.address}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {isSelectedClinicAlreadyProvisioned ? (
+                        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>
+                            Esta clínica já está vinculada ao ambiente{" "}
+                            <strong className="font-mono">
+                              {selectedClinicProvisioning?.displaySlug
+                                ? `${selectedClinicProvisioning.displaySlug}.frdoc.com.br`
+                                : selectedClinic.subdomain ?? "ativo"}
+                            </strong>
+                            . Troque para uma clínica pendente ou alterne para{" "}
+                            <strong>Preencher manualmente</strong>.
+                          </span>
+                        </div>
+                      ) : (
+                        <p className="mt-2.5 rounded-lg bg-emerald-50/70 px-2.5 py-1.5 text-[11px] text-emerald-800">
+                          Ao confirmar, o ambiente na VPS será vinculado diretamente a este registro no HQ (sem duplicar a clínica).
+                          {selectedClinic.status === "PRE_CADASTRO" && (
+                            <>
+                              {" "}
+                              <strong>
+                                O status Pré-cadastro será aprovado para Ativa.
+                              </strong>
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Lista pesquisável de clínicas cadastradas no HQ */}
+                  {(!selectedClinic || showClinicPicker) && (
+                    <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="relative flex-1">
+                          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={clinicSearch}
+                            onChange={(e) => setClinicSearch(e.target.value)}
+                            placeholder="Buscar clínica cadastrada no HQ por nome, razão social ou CNPJ..."
+                            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                          />
+                          {clinicSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setClinicSearch("")}
+                              aria-label="Limpar busca"
+                              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600 select-none">
+                          <input
+                            type="checkbox"
+                            checked={onlyPending}
+                            onChange={(e) => setOnlyPending(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded accent-emerald-600"
+                          />
+                          Somente pendentes
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span>
+                          <strong className="font-semibold text-emerald-700">
+                            {clinicCounts.pending}
+                          </strong>{" "}
+                          {clinicCounts.pending === 1
+                            ? "pendente de ambiente"
+                            : "pendentes de ambiente"}{" "}
+                          ·{" "}
+                          <strong className="font-semibold text-slate-700">
+                            {clinicCounts.provisioned}
+                          </strong>{" "}
+                          {clinicCounts.provisioned === 1
+                            ? "já provisionada"
+                            : "já provisionadas"}
+                        </span>
+                        {loadingClinics && (
+                          <span className="inline-flex items-center gap-1 text-slate-400">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            Carregando...
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
+                        {loadingClinics && availableClinics.length === 0 ? (
+                          <div className="py-6 text-center text-xs text-slate-500">
+                            <Loader2 className="mr-1.5 inline h-3.5 w-3.5 animate-spin text-emerald-600" />
+                            Carregando clínicas cadastradas no HQ...
+                          </div>
+                        ) : filteredClinicItems.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-5 text-center">
+                            <p className="text-xs font-medium text-slate-700">
+                              {clinicCounts.total === 0
+                                ? "Nenhuma clínica cadastrada no HQ ainda."
+                                : "Nenhuma clínica encontrada para o filtro informado."}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchMode("manual")}
+                              className="mt-2 inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                            >
+                              <PenLine className="h-3 w-3" />
+                              Preencher manualmente
+                            </button>
+                          </div>
+                        ) : (
+                          filteredClinicItems.map(({ clinic: item, provisioning }) => {
+                            const isCurrent = selectedClinic?.id === item.id;
+                            const statusMeta = CLINIC_STATUS_META[item.status];
+
+                            if (provisioning.isProvisioned) {
+                              return (
+                                <div
+                                  key={item.id}
+                                  aria-disabled="true"
+                                  title="Esta clínica já possui ambiente provisionado na VPS — bloqueada para evitar duplicidade."
+                                  className="flex cursor-not-allowed flex-col gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 opacity-75 sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Lock className="h-3 w-3 shrink-0 text-slate-400" />
+                                      <span className="truncate text-xs font-medium text-slate-600">
+                                        {item.name}
+                                      </span>
+                                      {provisioning.displaySlug && (
+                                        <span className="font-mono text-[10px] text-slate-500">
+                                          ({provisioning.displaySlug}.frdoc.com.br)
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                                      {item.cnpj || "Sem CNPJ"} · {item.responsibleName}
+                                    </p>
+                                  </div>
+
+                                  <span
+                                    className={`inline-flex shrink-0 items-center gap-1 self-start rounded-full border px-2 py-0.5 text-[10px] font-semibold sm:self-auto ${
+                                      provisioning.matchedTenant?.status ===
+                                      "suspenso"
+                                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                                        : "border-slate-200 bg-white text-slate-600"
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                    {provisioning.matchedTenant?.status ===
+                                    "suspenso"
+                                      ? "Já provisionada (Suspenso)"
+                                      : "Já provisionada"}
+                                  </span>
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() => handleSelectClinic(item)}
+                                className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2 text-left transition sm:flex-row sm:items-center sm:justify-between ${
+                                  isCurrent
+                                    ? "border-emerald-400 bg-emerald-50/60 ring-1 ring-emerald-400/30"
+                                    : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/35"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="truncate text-xs font-semibold text-slate-900">
+                                      {item.name}
+                                    </span>
+                                    <span
+                                      className={`inline-flex items-center rounded-full border px-1.5 py-0.2 text-[10px] font-medium ${statusMeta.badgeClass}`}
+                                    >
+                                      {statusMeta.label}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                    <span className="font-mono font-mono-num">
+                                      {item.cnpj || "Sem CNPJ"}
+                                    </span>{" "}
+                                    · {item.responsibleName}
+                                    {item.email ? ` · ${item.email}` : ""}
+                                  </p>
+                                </div>
+
+                                <span className="inline-flex shrink-0 items-center gap-1 self-start rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 sm:self-auto">
+                                  {isCurrent ? (
+                                    <>
+                                      <Check className="h-3 w-3" />
+                                      Selecionada
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Rocket className="h-3 w-3" />
+                                      Importar
+                                    </>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-[11px] text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+                  <span>
+                    Modo manual ativo: preencha os campos abaixo livremente para provisionar um ambiente sem vínculo com um cadastro existente do HQ.
+                  </span>
+                  {hasAnyManualContent && (
+                    <button
+                      type="button"
+                      onClick={() => resetFormFields(true)}
+                      disabled={submitting}
+                      className="inline-flex shrink-0 items-center gap-1 self-start rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 sm:self-auto"
+                    >
+                      <X className="h-3 w-3" />
+                      Limpar campos
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Identidade do Tenant */}
             <div className="space-y-3.5">
               <h3 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
@@ -690,9 +1323,25 @@ export function ProvisionClinicModal({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Subdomínio (slug) *
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Subdomínio (slug) *
+                    </label>
+                    {suggestedSlugFromCurrentName &&
+                      suggestedSlugFromCurrentName !== normalizedSlug && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSlug(suggestedSlugFromCurrentName);
+                            setValidationError(null);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 transition hover:text-emerald-800 hover:underline"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          Sugerir do nome
+                        </button>
+                      )}
+                  </div>
                   <input
                     type="text"
                     required
@@ -778,7 +1427,7 @@ export function ProvisionClinicModal({
 
                 <div className="sm:col-span-2">
                   <ClinicLogoUpload
-                    key={clinic?.id ?? "new-environment"}
+                    key={logoResetKey}
                     value={logoUrl}
                     onChange={(nextValue) => {
                       setLogoUrl(nextValue);
@@ -923,7 +1572,12 @@ export function ProvisionClinicModal({
               </button>
               <button
                 type="submit"
-                disabled={submitting || logoProcessing || Boolean(liveSlugWarning)}
+                disabled={
+                  submitting ||
+                  logoProcessing ||
+                  Boolean(liveSlugWarning) ||
+                  isSelectedClinicAlreadyProvisioned
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
               >
                 {submitting ? (
@@ -934,7 +1588,9 @@ export function ProvisionClinicModal({
                 ) : (
                   <>
                     <Rocket className="h-3.5 w-3.5" />
-                    Provisionar Ambiente
+                    {mode === "import" && selectedClinic
+                      ? "Provisionar e Vincular Ambiente"
+                      : "Provisionar Ambiente"}
                   </>
                 )}
               </button>

@@ -67,6 +67,11 @@ export interface ClinicRecord {
   infraType: InfraType;
   infraCostCents: number;
   technicalNotes: string | null;
+  platformTenantId?: string | null;
+  platformSlug?: string | null;
+  platformDbName?: string | null;
+  platformUrl?: string | null;
+  provisionedAt?: string | null;
   parceiroId?: string | null;
   parceiro?: {
     id: string;

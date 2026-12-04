@@ -65,6 +65,31 @@ export interface ProvisionClinicResponse {
   metricas: Record<string, number>;
 }
 
+export interface HqProvisionClinicPayload extends ProvisionClinicPayload {
+  clinicId?: string;
+}
+
+export interface HqLinkedClinicSummary {
+  id: string;
+  name: string;
+  status: string;
+  subdomain: string | null;
+  platformTenantId: string | null;
+  platformSlug: string | null;
+  platformDbName: string | null;
+  platformUrl: string | null;
+  provisionedAt: string | null;
+}
+
+export type HqProvisionSyncStatus =
+  | { synced: true; clinicId: string }
+  | { synced: false; clinicId: string; warning: string };
+
+export interface HqProvisionClinicResponse extends ProvisionClinicResponse {
+  linkedClinic?: HqLinkedClinicSummary | null;
+  hqSync?: HqProvisionSyncStatus;
+}
+
 export interface UpdateTenantPayload {
   status?: PlatformTenantStatus;
   nome?: string;

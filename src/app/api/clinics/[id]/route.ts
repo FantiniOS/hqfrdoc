@@ -164,6 +164,10 @@ export async function PATCH(
         .object({
           quickAction: z.literal("APPROVE_PROVISIONED"),
           subdomain: z.string().trim().optional().nullable(),
+          platformTenantId: z.string().trim().max(120).optional().nullable(),
+          platformSlug: z.string().trim().max(64).optional().nullable(),
+          platformDbName: z.string().trim().max(120).optional().nullable(),
+          platformUrl: z.string().trim().max(255).optional().nullable(),
         })
         .safeParse(body);
 
@@ -176,7 +180,16 @@ export async function PATCH(
 
       const existingClinic = await prisma.clinic.findUnique({
         where: { id },
-        select: { id: true, status: true, subdomain: true },
+        select: {
+          id: true,
+          status: true,
+          subdomain: true,
+          platformTenantId: true,
+          platformSlug: true,
+          platformDbName: true,
+          platformUrl: true,
+          provisionedAt: true,
+        },
       });
 
       if (!existingClinic) {
@@ -186,12 +199,32 @@ export async function PATCH(
         );
       }
 
-      const updateData: { status?: "ACTIVE"; subdomain?: string | null } = {};
+      const updateData: Prisma.ClinicUpdateInput = {};
       if (existingClinic.status === "PRE_CADASTRO") {
         updateData.status = "ACTIVE";
       }
-      if (!existingClinic.subdomain && quickParsed.data.subdomain) {
+      if (quickParsed.data.subdomain) {
         updateData.subdomain = normalizeSubdomain(quickParsed.data.subdomain);
+      }
+      if (quickParsed.data.platformTenantId) {
+        updateData.platformTenantId = quickParsed.data.platformTenantId;
+      }
+      if (quickParsed.data.platformSlug) {
+        updateData.platformSlug = quickParsed.data.platformSlug.toLowerCase();
+      }
+      if (quickParsed.data.platformDbName) {
+        updateData.platformDbName = quickParsed.data.platformDbName;
+      }
+      if (quickParsed.data.platformUrl) {
+        updateData.platformUrl = quickParsed.data.platformUrl;
+      }
+      if (
+        !existingClinic.provisionedAt &&
+        (quickParsed.data.platformSlug ||
+          quickParsed.data.platformTenantId ||
+          quickParsed.data.subdomain)
+      ) {
+        updateData.provisionedAt = new Date();
       }
 
       if (Object.keys(updateData).length === 0) {
