@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Building2,
   Check,
+  CheckCircle2,
   Copy,
   Database,
   Download,
@@ -28,10 +29,12 @@ import {
   Smartphone,
   Trash2,
   WifiOff,
+  X,
 } from "lucide-react";
 import {
   ClinicModal,
   type ClinicRecord,
+  type ClinicSaveResult,
   type PartnerOption,
 } from "@/components/ClinicModal";
 import { ProvisionClinicModal } from "@/components/ProvisionClinicModal";
@@ -48,6 +51,7 @@ import {
   CONTRACT_STATUS_META,
   getFidelityEndDate,
   normalizeContractStatus,
+  type ContractGenerationSummary,
 } from "@/lib/contract";
 import { formatBRL, formatDateBR, getSubdomainUrl } from "@/lib/format";
 import type {
@@ -58,8 +62,8 @@ import type {
 import {
   CLINIC_STATUS_META,
   getClinicPlanMeta,
+  getInfraTypeLabel,
   getTierCeilingAlert,
-  INFRA_TYPE_LABELS,
 } from "@/lib/pricing";
 
 type ClinicsSubTab = "comercial" | "plataforma";
@@ -97,6 +101,8 @@ export function ClinicsClient() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [copiedContractId, setCopiedContractId] = useState<string | null>(null);
+  const [contractFeedback, setContractFeedback] =
+    useState<ContractGenerationSummary | null>(null);
 
   // Estado dos Ambientes na Plataforma (frdoc_master via BFF)
   const [tenants, setTenants] = useState<PlatformTenant[]>([]);
@@ -331,11 +337,16 @@ export function ClinicsClient() {
     }
 
     setGeneratingId(clinic.id);
+    setError(null);
     try {
       const res = await fetch("/api/contracts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clinicId: clinic.id }),
+        body: JSON.stringify({
+          clinicId: clinic.id,
+          reuseExisting: true,
+          statusMode: "auto",
+        }),
       });
       if (res.ok) {
         router.push(`/clinics/${clinic.id}/contract`);
@@ -380,8 +391,8 @@ export function ClinicsClient() {
   return (
     <div className="space-y-5">
       {/* Topo */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
           <h1 className="text-lg font-semibold tracking-tight text-[#0F172A]">
             Clínicas
           </h1>
@@ -390,15 +401,15 @@ export function ClinicsClient() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
           <button
             type="button"
             onClick={() => void loadTenants()}
             disabled={tenantsLoading}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 text-[#64748B] ${
+              className={`h-3.5 w-3.5 shrink-0 text-[#64748B] ${
                 tenantsLoading ? "animate-spin" : ""
               }`}
             />
@@ -413,9 +424,9 @@ export function ClinicsClient() {
                   setProvisionSeedClinic(null);
                   setProvisionOpen(true);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-[#059669] transition hover:bg-emerald-100"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold whitespace-nowrap text-[#059669] transition hover:bg-emerald-100"
               >
-                <Rocket className="h-3.5 w-3.5" />
+                <Rocket className="h-3.5 w-3.5 shrink-0" />
                 Provisionar Ambiente
               </button>
 
@@ -425,9 +436,9 @@ export function ClinicsClient() {
                   setEditingClinic(null);
                   setDrawerOpen(true);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-emerald-700"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 Nova Clínica
               </button>
             </>
@@ -438,9 +449,9 @@ export function ClinicsClient() {
                 setProvisionSeedClinic(null);
                 setProvisionOpen(true);
               }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-emerald-700"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               Provisionar Novo Ambiente
             </button>
           )}
@@ -602,6 +613,92 @@ export function ClinicsClient() {
             </div>
           )}
 
+          {contractFeedback && (
+            <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/75 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[#0F172A]">
+                    Clínica cadastrada e contrato gerado automaticamente (
+                    {contractFeedback.clinicName})
+                  </p>
+                  <p className="text-[#334155]">
+                    Status:{" "}
+                    <strong className="text-[#0F172A]">
+                      {
+                        CONTRACT_STATUS_META[
+                          normalizeContractStatus(contractFeedback.status)
+                        ].label
+                      }
+                    </strong>{" "}
+                    · {contractFeedback.planSnapshot} ·{" "}
+                    <span className="font-mono-num">
+                      {formatBRL(contractFeedback.monthlyFeeSnapshot)}/mês
+                    </span>
+                  </p>
+                  {contractFeedback.missingFields.length > 0 && (
+                    <p className="text-[11px] text-amber-800">
+                      Campos pendentes para revisão antes do envio:{" "}
+                      {contractFeedback.missingFields
+                        .map((f) => f.label)
+                        .join(", ")}
+                      .
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                <Link
+                  href={contractFeedback.contractPath}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Abrir Contrato
+                </Link>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopySignUrl(
+                      contractFeedback.token,
+                      contractFeedback.id
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+                >
+                  {copiedContractId === contractFeedback.id ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#059669]" />
+                      Link copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-[#64748B]" />
+                      Copiar link /assinar
+                    </>
+                  )}
+                </button>
+                <a
+                  href={contractFeedback.pdfPath}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#64748B]" />
+                  PDF
+                </a>
+                <button
+                  type="button"
+                  aria-label="Fechar aviso de contrato gerado"
+                  onClick={() => setContractFeedback(null)}
+                  className="rounded-md p-1 text-[#64748B] transition hover:bg-emerald-100 hover:text-[#0F172A]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Tabela Limpa */}
           <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
             <div className="flex flex-col gap-3 border-b border-[#E2E8F0] px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
@@ -637,31 +734,30 @@ export function ClinicsClient() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1160px] border-collapse text-left text-xs">
+            <div className="overflow-x-auto xl:overflow-x-visible">
+              <table className="w-full min-w-[900px] border-collapse text-left text-xs xl:min-w-0">
                 <thead>
                   <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
-                    <th className="px-4 py-2.5">Clínica</th>
-                    <th className="px-4 py-2.5">Origem</th>
-                    <th className="px-4 py-2.5">Responsável</th>
-                    <th className="px-4 py-2.5">Plano & Mensalidade</th>
-                    <th className="px-4 py-2.5">Infraestrutura & Ambiente</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5">Contrato</th>
-                    <th className="px-4 py-2.5 text-right">Ações</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Clínica</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Responsável</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Plano</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Infraestrutura</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Status</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Contrato</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {loading ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#64748B]">
+                      <td colSpan={7} className="px-3 py-12 text-center text-xs text-[#64748B]">
                         <Loader2 className="mr-2 inline h-4 w-4 animate-spin text-[#059669]" />
                         Carregando clínicas...
                       </td>
                     </tr>
                   ) : filteredClinics.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-xs text-[#64748B]">
+                      <td colSpan={7} className="px-3 py-12 text-center text-xs text-[#64748B]">
                         Nenhuma clínica encontrada.
                       </td>
                     </tr>
@@ -710,70 +806,79 @@ export function ClinicsClient() {
 
                       return (
                         <tr key={clinic.id} className="transition hover:bg-slate-50/70">
-                          {/* Clínica */}
-                          <td className="px-4 py-3 align-middle">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[13px] font-medium text-[#0F172A]">
+                          {/* Clínica & Origem */}
+                          <td className="px-3 py-3 align-middle">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                              <span className="break-words text-[13px] font-semibold leading-snug text-[#0F172A]">
                                 {clinic.name}
                               </span>
                               {clinic.isFounder && (
-                                <span className="text-[10px] font-medium text-emerald-700">
-                                  · Abertura
+                                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-emerald-700">
+                                  Abertura
                                 </span>
                               )}
                             </div>
+
                             {effectiveDomainUrl && effectiveDomainLabel ? (
                               <a
                                 href={effectiveDomainUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[#64748B] hover:text-[#059669]"
+                                title={effectiveDomainLabel}
+                                className="mt-0.5 inline-flex max-w-[142px] items-center gap-1 text-[11px] text-[#64748B] hover:text-[#059669] 2xl:max-w-[185px]"
                               >
-                                <span>{effectiveDomainLabel}</span>
-                                <ExternalLink className="h-2.5 w-2.5" />
+                                <span className="truncate">{effectiveDomainLabel}</span>
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                               </a>
                             ) : (
-                              <p className="mt-0.5 font-mono-num text-[11px] text-[#64748B]">
+                              <p className="mt-0.5 max-w-[142px] truncate tabular-nums text-[11px] text-[#64748B] 2xl:max-w-[185px]">
                                 {clinic.cnpj || "Sem subdomínio"}
                               </p>
                             )}
-                          </td>
 
-                          {/* Origem (Venda Direta ou Parceiro Indicador) */}
-                          <td className="px-4 py-3 align-middle">
-                            {clinic.parceiro ? (
-                              <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
-                                {clinic.parceiro.name}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-[#64748B]">
-                                Venda Direta
-                              </span>
-                            )}
+                            <div className="mt-1">
+                              {clinic.parceiro ? (
+                                <span
+                                  title={`Indicado por ${clinic.parceiro.name}`}
+                                  className="inline-flex max-w-[142px] items-center truncate rounded border border-indigo-200/80 bg-indigo-50/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-indigo-700 2xl:max-w-[180px]"
+                                >
+                                  {clinic.parceiro.name}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center whitespace-nowrap rounded border border-slate-200/80 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-[#64748B]">
+                                  Venda Direta
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Responsável */}
-                          <td className="px-4 py-3 align-middle">
-                            <p className="text-xs font-medium text-[#0F172A]">
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <p className="max-w-[120px] break-words text-xs font-medium leading-snug text-[#0F172A] 2xl:max-w-[145px]">
                               {clinic.responsibleName}
                             </p>
-                            <p className="font-mono-num text-[11px] text-[#64748B]">
+                            <p className="mt-0.5 whitespace-nowrap tabular-nums text-[11px] text-[#64748B]">
                               {clinic.whatsapp}
                             </p>
                           </td>
 
                           {/* Plano & Mensalidade */}
-                          <td className="px-4 py-3 align-middle">
-                            <p className="font-mono-num text-[13px] font-semibold text-[#0F172A]">
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <p className="whitespace-nowrap tabular-nums text-xs font-semibold text-[#0F172A]">
                               {formatBRL(clinic.monthlyFeeCents)}
-                              <span className="font-sans text-[11px] font-normal text-[#64748B]">
+                              <span className="text-[10px] font-normal text-[#64748B]">
                                 /mês
                               </span>
                             </p>
-                            <p className="text-[11px] text-[#64748B]">
-                              {tierMeta.label} · {clinic.activeDoctors} méd.
+                            <p className="mt-0.5 text-[11px] leading-snug text-[#64748B]">
+                              <span className="whitespace-nowrap">
+                                {tierMeta.label} · {clinic.activeDoctors} méd.
+                              </span>
                               {ceilingAlert.show && clinic.status !== "CANCELED" && (
-                                <span className="ml-1 font-medium text-amber-700">
+                                <span
+                                  title={ceilingAlert.message}
+                                  className="ml-1 whitespace-nowrap font-medium text-amber-700"
+                                >
                                   ({ceilingAlert.ratioLabel})
                                 </span>
                               )}
@@ -781,22 +886,22 @@ export function ClinicsClient() {
                           </td>
 
                           {/* Infraestrutura & Cruzamento Multi-Tenant */}
-                          <td className="px-4 py-3 align-middle">
-                            <p className="text-xs text-[#0F172A]">
-                              {INFRA_TYPE_LABELS[clinic.infraType]}
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <p className="text-[11px] font-medium leading-tight text-[#0F172A]">
+                              {getInfraTypeLabel(clinic.infraType)}
                             </p>
-                            <p className="font-mono-num text-[11px] text-[#64748B]">
+                            <p className="mt-0.5 tabular-nums text-[10px] text-[#64748B]">
                               {clinic.infraCostCents === 0
                                 ? "R$ 0,00"
                                 : `${formatBRL(clinic.infraCostCents)}/mês`}
                             </p>
 
-                            <div className="mt-1.5">
+                            <div className="mt-1">
                               {matchedTenant ? (
                                 <div className="space-y-1">
-                                  <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1">
                                     <span
-                                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
                                         matchedTenant.status === "ativo"
                                           ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                           : "border-rose-200 bg-rose-50 text-rose-700"
@@ -810,8 +915,8 @@ export function ClinicsClient() {
                                         }`}
                                       />
                                       {matchedTenant.status === "ativo"
-                                        ? "Ambiente Ativo"
-                                        : "Ambiente Suspenso"}
+                                        ? "Ativo"
+                                        : "Suspenso"}
                                     </span>
 
                                     <button
@@ -819,7 +924,7 @@ export function ClinicsClient() {
                                       onClick={() =>
                                         setStatusModalTenant(matchedTenant)
                                       }
-                                      className="rounded-md border border-[#E2E8F0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#64748B] transition hover:bg-slate-50 hover:text-[#0F172A]"
+                                      className="rounded border border-[#E2E8F0] bg-white px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#64748B] transition hover:bg-slate-50 hover:text-[#0F172A]"
                                     >
                                       {matchedTenant.status === "ativo"
                                         ? "Suspender"
@@ -827,27 +932,33 @@ export function ClinicsClient() {
                                     </button>
                                   </div>
                                   {clinic.provisionedAt && (
-                                    <p className="font-mono-num text-[10px] text-[#64748B]">
-                                      Provisionado em {formatDateBR(clinic.provisionedAt)}
+                                    <p
+                                      title={`Provisionado em ${formatDateBR(clinic.provisionedAt)}`}
+                                      className="tabular-nums text-[10px] text-[#64748B]"
+                                    >
+                                      Prov. {formatDateBR(clinic.provisionedAt)}
                                     </p>
                                   )}
                                 </div>
                               ) : provisioning.hasPersistedLink ? (
-                                <div className="space-y-1">
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                                    <Link2 className="h-3 w-3" />
-                                    Ambiente Provisionado
+                                <div className="space-y-0.5">
+                                  <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    <Link2 className="h-2.5 w-2.5" />
+                                    Provisionado
                                   </span>
                                   {clinic.provisionedAt && (
-                                    <p className="font-mono-num text-[10px] text-[#64748B]">
+                                    <p
+                                      title={`Provisionado em ${formatDateBR(clinic.provisionedAt)}`}
+                                      className="tabular-nums text-[10px] text-[#64748B]"
+                                    >
                                       Em {formatDateBR(clinic.provisionedAt)}
                                     </p>
                                   )}
                                 </div>
                               ) : checkingLegacySubdomain ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-[#64748B]">
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                  Verificando ambiente...
+                                <span className="inline-flex items-center gap-1 text-[10px] text-[#64748B]">
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  Verificando...
                                 </span>
                               ) : (
                                 <button
@@ -857,115 +968,124 @@ export function ClinicsClient() {
                                     setProvisionOpen(true);
                                   }}
                                   title={`Provisionar ambiente na VPS para ${clinic.name}`}
-                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-[#059669] transition hover:bg-emerald-100"
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-left text-[10px] font-semibold leading-tight text-[#059669] transition hover:bg-emerald-100"
                                 >
-                                  <Rocket className="h-3 w-3" />
-                                  {clinic.status === "PRE_CADASTRO"
-                                    ? "Aprovar e Provisionar"
-                                    : "Provisionar ambiente"}
+                                  <Rocket className="h-2.5 w-2.5 shrink-0" />
+                                  <span>
+                                    {clinic.status === "PRE_CADASTRO"
+                                      ? "Aprovar e Provisionar"
+                                      : "Provisionar"}
+                                  </span>
                                 </button>
                               )}
                             </div>
                           </td>
 
                           {/* Status */}
-                          <td className="px-4 py-3 align-middle">
-                            <div className="flex items-center gap-1.5">
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                               <span
-                                className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dotClass}`}
                               />
-                              <span className="text-xs font-medium text-[#0F172A]">
+                              <span className="text-[11px] font-medium text-[#0F172A]">
                                 {statusMeta.label}
                               </span>
                             </div>
                           </td>
 
                           {/* Contrato */}
-                          <td className="px-4 py-3 align-middle">
-                            <div className="flex items-center gap-1.5">
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                               <span
-                                className={`h-1.5 w-1.5 rounded-full ${contractMeta.dotClass}`}
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${contractMeta.dotClass}`}
                               />
-                              <span className="text-xs font-medium text-[#0F172A]">
+                              <span className="text-[11px] font-medium text-[#0F172A]">
                                 {latestContract ? contractMeta.label : "Não gerado"}
                               </span>
                             </div>
                             {fidelityEnd && (
-                              <p className="mt-0.5 font-mono-num text-[11px] text-[#64748B]">
-                                Fidelidade até {formatDateBR(fidelityEnd)}
+                              <p
+                                title={`Fidelidade até ${formatDateBR(fidelityEnd)}`}
+                                className="mt-0.5 whitespace-nowrap tabular-nums text-[10px] text-[#64748B]"
+                              >
+                                Até {formatDateBR(fidelityEnd)}
                               </p>
+                            )}
+                            {latestContract && (
+                              <div className="mt-1 flex items-center gap-1.5 text-[10px] font-medium">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopySignUrl(
+                                      latestContract.token,
+                                      latestContract.id
+                                    )
+                                  }
+                                  title="Copiar link de assinatura (/assinar)"
+                                  className="inline-flex items-center gap-0.5 text-[#64748B] transition hover:text-[#059669]"
+                                >
+                                  {copiedContractId === latestContract.id ? (
+                                    <>
+                                      <Check className="h-2.5 w-2.5 text-[#059669]" />
+                                      <span className="text-[#059669]">Copiado</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="h-2.5 w-2.5" />
+                                      <span>Link</span>
+                                    </>
+                                  )}
+                                </button>
+                                <span className="text-slate-300">·</span>
+                                <a
+                                  href={`/api/contracts/${latestContract.id}/pdf`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Abrir PDF nativo do contrato"
+                                  className="inline-flex items-center gap-0.5 text-[#64748B] transition hover:text-[#059669]"
+                                >
+                                  <Download className="h-2.5 w-2.5" />
+                                  <span>PDF</span>
+                                </a>
+                              </div>
                             )}
                           </td>
 
                           {/* Ações */}
-                          <td className="px-4 py-3 text-right align-middle">
-                            <div className="inline-flex items-center justify-end gap-1.5">
+                          <td className="px-3 py-3 text-right align-middle">
+                            <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
                               <Link
                                 href={`/propostas/nova?clienteId=${clinic.id}`}
                                 title={`Gerar Proposta Comercial para ${clinic.name}`}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
                               >
-                                <FileText className="h-3 w-3 text-[#059669]" />
-                                Gerar Proposta
+                                <FileText className="h-3 w-3 shrink-0 text-[#059669]" />
+                                Proposta
                               </Link>
 
                               {latestContract ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleCopySignUrl(
-                                        latestContract.token,
-                                        latestContract.id
-                                      )
-                                    }
-                                    title="Copiar link de assinatura /assinar"
-                                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
-                                  >
-                                    {copiedContractId === latestContract.id ? (
-                                      <>
-                                        <Check className="h-3 w-3 text-[#059669]" />
-                                        Copiado
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Copy className="h-3 w-3 text-[#64748B]" />
-                                        Link
-                                      </>
-                                    )}
-                                  </button>
-
-                                  <a
-                                    href={`/api/contracts/${latestContract.id}/pdf`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title="Abrir PDF nativo do contrato"
-                                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
-                                  >
-                                    <Download className="h-3 w-3 text-[#64748B]" />
-                                    PDF
-                                  </a>
-
-                                  <Link
-                                    href={`/clinics/${clinic.id}/contract`}
-                                    className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#059669] transition hover:bg-emerald-50/50"
-                                  >
-                                    Detalhes
-                                  </Link>
-                                </>
+                                <Link
+                                  href={`/clinics/${clinic.id}/contract`}
+                                  title={`Abrir contrato de ${clinic.name}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/60 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-[#059669] transition hover:bg-emerald-100/70"
+                                >
+                                  <FileSignature className="h-3 w-3 shrink-0" />
+                                  Ver Contrato
+                                </Link>
                               ) : (
                                 <button
                                   type="button"
                                   onClick={() => void handleGenerateOrOpenContract(clinic)}
                                   disabled={generatingId === clinic.id}
-                                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#059669] transition hover:bg-emerald-50/60 disabled:opacity-50"
+                                  title={`Gerar contrato preenchido automaticamente com os dados de ${clinic.name}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-[#059669] transition hover:border-emerald-300 hover:bg-emerald-50/60 disabled:opacity-50"
                                 >
                                   {generatingId === clinic.id ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                                   ) : (
-                                    <FileSignature className="h-3 w-3" />
+                                    <FileSignature className="h-3 w-3 shrink-0" />
                                   )}
-                                  Gerar Contrato
+                                  Contrato
                                 </button>
                               )}
 
@@ -975,8 +1095,9 @@ export function ClinicsClient() {
                                   setEditingClinic(clinic);
                                   setDrawerOpen(true);
                                 }}
+                                title={`Editar ${clinic.name}`}
                                 aria-label={`Editar ${clinic.name}`}
-                                className="rounded-md border border-[#E2E8F0] bg-white p-1.5 text-[#64748B] transition hover:bg-slate-50 hover:text-[#0F172A]"
+                                className="inline-flex shrink-0 items-center justify-center rounded-md border border-[#E2E8F0] bg-white p-1.5 text-[#64748B] transition hover:border-slate-300 hover:bg-slate-50 hover:text-[#0F172A]"
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
@@ -985,8 +1106,9 @@ export function ClinicsClient() {
                                 type="button"
                                 onClick={() => void handleDelete(clinic)}
                                 disabled={deletingId === clinic.id}
-                                aria-label={`Remover ${clinic.name}`}
-                                className="rounded-md p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                                title={`Excluir ${clinic.name}`}
+                                aria-label={`Excluir ${clinic.name}`}
+                                className="inline-flex shrink-0 items-center justify-center rounded-md border border-[#E2E8F0] bg-white p-1.5 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                               >
                                 {deletingId === clinic.id ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1035,17 +1157,17 @@ export function ClinicsClient() {
             </button>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] border-collapse text-left text-xs">
+          <div className="overflow-x-auto xl:overflow-x-visible">
+            <table className="w-full min-w-[860px] border-collapse text-left text-xs xl:min-w-0">
               <thead>
                 <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
-                  <th className="px-4 py-2.5">Clínica / Subdomínio</th>
-                  <th className="px-4 py-2.5">Banco Isolado</th>
-                  <th className="px-4 py-2.5">Plano</th>
-                  <th className="px-4 py-2.5">Cor Primária</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Acessos Web & PWA</th>
-                  <th className="px-4 py-2.5 text-right">Ações</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Clínica / Subdomínio</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Banco Isolado</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Plano</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Cor</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                  <th className="px-3 py-2.5 whitespace-nowrap">Acessos</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
@@ -1053,7 +1175,7 @@ export function ClinicsClient() {
                   <tr>
                     <td
                       colSpan={7}
-                      className="px-4 py-12 text-center text-xs text-[#64748B]"
+                      className="px-3 py-12 text-center text-xs text-[#64748B]"
                     >
                       <Loader2 className="mr-2 inline h-4 w-4 animate-spin text-[#059669]" />
                       Consultando registros em frdoc_master...
@@ -1061,7 +1183,7 @@ export function ClinicsClient() {
                   </tr>
                 ) : filteredTenants.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-14 text-center">
+                    <td colSpan={7} className="px-3 py-14 text-center">
                       <Database className="mx-auto mb-2.5 h-7 w-7 text-slate-300" />
                       <p className="text-xs font-semibold text-[#0F172A]">
                         {platformBanner?.kind === "offline"
@@ -1095,63 +1217,63 @@ export function ClinicsClient() {
                         className="transition hover:bg-slate-50/70"
                       >
                         {/* Nome & Subdomínio */}
-                        <td className="px-4 py-3 align-middle">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-[13px] font-medium text-[#0F172A]">
+                        <td className="px-3 py-3 align-middle">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[13px] font-semibold leading-snug text-[#0F172A]">
                               {tenant.nome}
                             </span>
                             {isDemo && (
-                              <span className="inline-flex items-center rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                              <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
                                 Clínica 0 — Demo
                               </span>
                             )}
                             {linkedHqClinic && !isDemo && (
                               <span
                                 title={`Vinculado ao cadastro comercial: ${linkedHqClinic.name}`}
-                                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
+                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
                               >
                                 <Link2 className="h-2.5 w-2.5" />
-                                Vinculado ao HQ
+                                HQ
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 font-mono font-mono-num text-[11px] text-[#64748B]">
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#64748B]">
                             {tenant.slug}.frdoc.com.br
                           </p>
                         </td>
 
                         {/* Banco */}
-                        <td className="px-4 py-3 align-middle">
-                          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 font-mono font-mono-num text-xs font-medium text-[#0F172A]">
-                            <Database className="h-3 w-3 text-[#64748B]" />
+                        <td className="px-3 py-3 align-middle">
+                          <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap text-[#0F172A]">
+                            <Database className="h-3 w-3 shrink-0 text-[#64748B]" />
                             {tenant.db_name}
                           </span>
                         </td>
 
                         {/* Plano */}
-                        <td className="px-4 py-3 align-middle">
-                          <span className="rounded-md border border-[#E2E8F0] bg-slate-100 px-2 py-0.5 text-xs font-medium text-[#0F172A] capitalize">
+                        <td className="px-3 py-3 align-middle">
+                          <span className="rounded-md border border-[#E2E8F0] bg-slate-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-[#0F172A] capitalize">
                             {tenant.plano}
                           </span>
                         </td>
 
                         {/* Cor Primária */}
-                        <td className="px-4 py-3 align-middle">
-                          <div className="inline-flex items-center gap-2">
+                        <td className="px-3 py-3 align-middle">
+                          <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                             <span
-                              className="h-3.5 w-3.5 rounded border border-slate-300"
+                              className="h-3.5 w-3.5 shrink-0 rounded border border-slate-300"
                               style={{ backgroundColor: hexColor }}
                             />
-                            <span className="font-mono font-mono-num text-xs font-medium text-[#0F172A]">
+                            <span className="font-mono text-[11px] font-medium text-[#0F172A]">
                               {hexColor}
                             </span>
                           </div>
                         </td>
 
                         {/* Status */}
-                        <td className="px-4 py-3 align-middle">
+                        <td className="px-3 py-3 align-middle">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                               isActive
                                 ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                 : "border-rose-200 bg-rose-50 text-rose-700"
@@ -1167,52 +1289,58 @@ export function ClinicsClient() {
                         </td>
 
                         {/* Links Rápidos */}
-                        <td className="px-4 py-3 align-middle">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <td className="px-3 py-3 align-middle">
+                          <div className="flex items-center gap-1 whitespace-nowrap">
                             <a
                               href={painelUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
                             >
                               <span>Painel</span>
-                              <ExternalLink className="h-3 w-3" />
+                              <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                             <a
                               href={pwaUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700"
                             >
-                              <Smartphone className="h-3 w-3 text-sky-600" />
-                              <span>App PWA</span>
-                              <ExternalLink className="h-3 w-3" />
+                              <Smartphone className="h-2.5 w-2.5 text-sky-600" />
+                              <span>PWA</span>
+                              <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           </div>
                         </td>
 
                         {/* Ações */}
-                        <td className="px-4 py-3 text-right align-middle">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                        <td className="px-3 py-3 text-right align-middle">
+                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <button
                               type="button"
                               onClick={() => setEditModalTenant(tenant)}
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+                              title={`Editar identidade visual de ${tenant.nome}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-[#0F172A] transition hover:bg-slate-50"
                             >
-                              <Palette className="h-3 w-3 text-[#64748B]" />
-                              Editar Identidade
+                              <Palette className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                              Identidade
                             </button>
 
                             <button
                               type="button"
                               onClick={() => setStatusModalTenant(tenant)}
-                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+                              title={
+                                isActive
+                                  ? `Suspender ambiente ${tenant.nome}`
+                                  : `Reativar ambiente ${tenant.nome}`
+                              }
+                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                                 isActive
                                   ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                                   : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                               }`}
                             >
-                              <Power className="h-3 w-3" />
+                              <Power className="h-3.5 w-3.5 shrink-0" />
                               {isActive ? "Suspender" : "Reativar"}
                             </button>
                           </div>
@@ -1234,7 +1362,12 @@ export function ClinicsClient() {
         partners={partners}
         defaultFidelityMonths={defaultFidelityMonths}
         onClose={() => setDrawerOpen(false)}
-        onSaved={() => void loadClinics()}
+        onSaved={(result?: ClinicSaveResult) => {
+          if (result?.contract) {
+            setContractFeedback(result.contract);
+          }
+          void loadClinics();
+        }}
       />
 
       {/* Modal de Provisionamento Multi-Tenant */}

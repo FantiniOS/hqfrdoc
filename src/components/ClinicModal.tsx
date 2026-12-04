@@ -2,11 +2,21 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ClinicStatus, InfraType, PlanTier } from "@prisma/client";
-import { Check, Loader2, Search, UserCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  FileSignature,
+  Loader2,
+  Search,
+  UserCheck,
+} from "lucide-react";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import {
+  getClinicMissingContractFields,
   getFidelityEndDate,
   normalizeContractStatus,
+  type ContractGenerationSummary,
   type ContractStatusValue,
 } from "@/lib/contract";
 import {
@@ -22,6 +32,7 @@ import {
 import {
   calculateOfficialPricing,
   CLINIC_STATUS_META,
+  DEFAULT_INFRA_TYPE,
   INFRA_TYPE_LABELS,
   OFFICIAL_PLAN_BY_CODE,
   OFFICIAL_PLAN_OPTIONS,
@@ -31,12 +42,18 @@ import {
 
 export interface LatestContractSummary {
   id: string;
+  proposalId?: string | null;
   token: string;
   status: string;
   signedAt: string | null;
   startDate: string;
   endDate: string;
   documentHash: string;
+}
+
+export interface ClinicSaveResult {
+  clinic: ClinicRecord;
+  contract: ContractGenerationSummary | null;
 }
 
 export interface ClinicRecord {
@@ -114,7 +131,7 @@ const PLAN_CODE_OPTIONS: OfficialPlanCode[] = [
 ];
 
 const INFRA_OPTIONS: InfraType[] = [
-  "ORACLE_ALWAYS_FREE",
+  DEFAULT_INFRA_TYPE,
   "ORACLE_DEDICATED_VM",
   "PAID_DEDICATED_DB",
 ];
@@ -132,7 +149,7 @@ export function ClinicModal({
   partners?: PartnerOption[];
   defaultFidelityMonths?: number;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (result?: ClinicSaveResult) => void;
 }) {
   const isEditing = Boolean(clinic);
 
@@ -169,10 +186,11 @@ export function ClinicModal({
   const [fidelityMonthsInput, setFidelityMonthsInput] = useState("");
   const [contractStatus, setContractStatus] = useState<ContractStatusValue>("DRAFT");
 
-  const [infraType, setInfraType] = useState<InfraType>("ORACLE_ALWAYS_FREE");
+  const [infraType, setInfraType] = useState<InfraType>(DEFAULT_INFRA_TYPE);
   const [infraCostInput, setInfraCostInput] = useState("0,00");
   const [technicalNotes, setTechnicalNotes] = useState("");
   const [parceiroId, setParceiroId] = useState<string>("");
+  const [generateContractOnSave, setGenerateContractOnSave] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -187,6 +205,7 @@ export function ClinicModal({
     setError(null);
     setCnpjMessage(null);
     setPartners([]);
+    setGenerateContractOnSave(false);
 
     if (clinic) {
       setName(clinic.name);
@@ -215,7 +234,7 @@ export function ClinicModal({
         clinic.fidelityMonths ? String(clinic.fidelityMonths) : ""
       );
       setContractStatus(normalizeContractStatus(clinic.contractStatus));
-      setInfraType(clinic.infraType);
+      setInfraType(clinic.infraType || DEFAULT_INFRA_TYPE);
       setInfraCostInput(centsToReaisString(clinic.infraCostCents));
       setTechnicalNotes(clinic.technicalNotes ?? "");
       setParceiroId(clinic.parceiroId ?? "");
@@ -248,7 +267,7 @@ export function ClinicModal({
       setContractStartDate(todayYmd);
       setFidelityMonthsInput(String(defaultFidelityMonths));
       setContractStatus("DRAFT");
-      setInfraType("ORACLE_ALWAYS_FREE");
+      setInfraType(DEFAULT_INFRA_TYPE);
       setInfraCostInput("0,00");
       setTechnicalNotes("");
       setParceiroId("");
@@ -268,6 +287,39 @@ export function ClinicModal({
     );
     return end ? formatDateBR(end) : null;
   }, [contractStartDate, effectiveFidelityMonths]);
+
+  const missingContractFields = useMemo(
+    () =>
+      getClinicMissingContractFields({
+        name,
+        legalName,
+        cnpj,
+        address,
+        responsibleName,
+        legalRepName,
+        legalRepCpf,
+        subdomain,
+      }),
+    [
+      name,
+      legalName,
+      cnpj,
+      address,
+      responsibleName,
+      legalRepName,
+      legalRepCpf,
+      subdomain,
+    ]
+  );
+
+  const parsedMonthlyCents = useMemo(
+    () => parseBRLToCents(monthlyInput),
+    [monthlyInput]
+  );
+  const parsedSetupCents = useMemo(
+    () => parseBRLToCents(setupInput),
+    [setupInput]
+  );
 
   async function handleLookupCnpj() {
     const digits = cnpj.replace(/\D/g, "");
@@ -398,6 +450,7 @@ export function ClinicModal({
       infraCostCents: parseBRLToCents(infraCostInput),
       technicalNotes: technicalNotes || null,
       parceiroId: parceiroId || null,
+      ...(!clinic ? { generateContract: generateContractOnSave } : {}),
     };
 
     try {
@@ -417,7 +470,10 @@ export function ClinicModal({
         return;
       }
 
-      onSaved();
+      onSaved({
+        clinic: data.clinic as ClinicRecord,
+        contract: (data.contract as ContractGenerationSummary | null) ?? null,
+      });
       onClose();
     } catch {
       setError("Falha de comunicação com o servidor.");
@@ -456,7 +512,11 @@ export function ClinicModal({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
           >
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {isEditing ? "Salvar Alterações" : "Cadastrar Clínica"}
+            {isEditing
+              ? "Salvar Alterações"
+              : generateContractOnSave
+                ? "Cadastrar e Gerar Contrato"
+                : "Cadastrar Clínica"}
           </button>
         </div>
       }
@@ -932,7 +992,7 @@ export function ClinicModal({
                 onChange={(e) => {
                   const nextType = e.target.value as InfraType;
                   setInfraType(nextType);
-                  if (nextType === "ORACLE_ALWAYS_FREE" && !isEditing) {
+                  if (nextType === DEFAULT_INFRA_TYPE && !isEditing) {
                     setInfraCostInput("0,00");
                   }
                 }}
@@ -967,12 +1027,125 @@ export function ClinicModal({
                 type="text"
                 value={technicalNotes}
                 onChange={(e) => setTechnicalNotes(e.target.value)}
-                placeholder="IP da VM, região, observações de backup..."
+                placeholder="Host/IP da VPS, container Docker, observações de backup..."
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
               />
             </div>
           </div>
         </div>
+
+        {/* Gatilho 2 — Geração Automática de Contrato (somente para novas clínicas) */}
+        {!isEditing && (
+          <div className="border-t border-[#E2E8F0] pt-5">
+            <div
+              className={`rounded-xl border p-4 transition ${
+                generateContractOnSave
+                  ? "border-emerald-300 bg-emerald-50/60"
+                  : "border-[#E2E8F0] bg-[#F8FAFC]"
+              }`}
+            >
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={generateContractOnSave}
+                  onChange={(e) => setGenerateContractOnSave(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[#059669]"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <FileSignature
+                      className={`h-3.5 w-3.5 ${
+                        generateContractOnSave
+                          ? "text-[#059669]"
+                          : "text-[#64748B]"
+                      }`}
+                    />
+                    <span className="text-xs font-semibold text-[#0F172A]">
+                      Gerar contrato automaticamente ao salvar
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[#64748B]">
+                    Cria o contrato digital vinculado na mesma operação com o
+                    plano, valores oficiais, dados cadastrais e representante
+                    legal preenchidos acima.
+                  </p>
+                </div>
+              </label>
+
+              {generateContractOnSave && (
+                <div className="mt-3 space-y-2.5 border-t border-emerald-200/80 pt-3">
+                  <div className="rounded-lg border border-emerald-200/80 bg-white px-3 py-2.5 text-[11px] text-[#334155]">
+                    <p className="font-semibold text-[#0F172A]">
+                      Prévia dos dados herdados no contrato:
+                    </p>
+                    <p className="mt-1">
+                      <span className="text-[#64748B]">Contratante:</span>{" "}
+                      <strong className="text-[#0F172A]">
+                        {legalName.trim() || name.trim() || "Preencher nome"}
+                      </strong>
+                      {cnpj.trim() ? ` · CNPJ ${cnpj.trim()}` : ""}
+                    </p>
+                    <p className="mt-0.5">
+                      <span className="text-[#64748B]">Representante:</span>{" "}
+                      <strong className="text-[#0F172A]">
+                        {legalRepName.trim() ||
+                          responsibleName.trim() ||
+                          "Preencher responsável"}
+                      </strong>
+                      {legalRepCpf.trim() ? ` · CPF ${legalRepCpf.trim()}` : ""}
+                    </p>
+                    <p className="mt-0.5 font-mono-num">
+                      <span className="font-sans text-[#64748B]">Plano:</span>{" "}
+                      <strong className="font-sans text-[#0F172A]">
+                        {OFFICIAL_PLAN_BY_CODE[planCode].label}
+                      </strong>{" "}
+                      ({activeDoctors} méd.) ·{" "}
+                      <strong className="text-[#059669]">
+                        {formatBRL(parsedMonthlyCents)}/mês
+                      </strong>{" "}
+                      · Setup {formatBRL(parsedSetupCents)} · Fidelidade{" "}
+                      {effectiveFidelityMonths}m
+                    </p>
+                  </div>
+
+                  {missingContractFields.length === 0 ? (
+                    <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-white/80 px-3 py-2 text-[11px] text-emerald-900">
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                      <span>
+                        Dados cadastrais da clínica completos. O contrato será
+                        gerado pronto para envio e assinatura eletrônica (caso
+                        os dados da Contratada em Configurações também estejam
+                        preenchidos).
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <span>
+                        <strong>Campos pendentes para envio direto:</strong>{" "}
+                        {missingContractFields.map((f) => f.label).join(", ")}.
+                        Você pode preencher acima agora ou salvar mesmo assim —
+                        o contrato será criado como <strong>Rascunho</strong>{" "}
+                        pronto para revisão e complemento.
+                      </span>
+                    </div>
+                  )}
+
+                  {parsedMonthlyCents <= 0 && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <span>
+                        A mensalidade está em <strong>R$ 0,00</strong>. Caso
+                        seja plano Enterprise, informe o valor negociado antes
+                        de enviar o contrato ao cliente.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">

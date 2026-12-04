@@ -6,9 +6,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PropostaFaixa, PropostaStatus } from "@prisma/client";
 import {
   Check,
+  CheckCircle2,
   Copy,
   CopyPlus,
   Download,
+  ExternalLink,
   FileSignature,
   FileText,
   Loader2,
@@ -19,8 +21,14 @@ import {
   Search,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import type { AppUserRole } from "@/lib/auth";
+import {
+  CONTRACT_STATUS_META,
+  normalizeContractStatus,
+  type ContractGenerationSummary,
+} from "@/lib/contract";
 import { formatBRL, formatDateBR, getDaysDiffFromToday } from "@/lib/format";
 import {
   buildPropostaWhatsAppMessage,
@@ -64,6 +72,14 @@ export interface PropostaListItem {
     name: string;
     status: string;
   } | null;
+  contracts?: Array<{
+    id: string;
+    clinicId: string;
+    token: string;
+    status: string;
+    signedAt: string | null;
+    createdAt: string;
+  }>;
   parceiro?: {
     id: string;
     name: string;
@@ -131,6 +147,9 @@ export function PropostasClient({
   const [statusFilter, setStatusFilter] = useState<"ALL" | PropostaStatus>("ALL");
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedContractId, setCopiedContractId] = useState<string | null>(null);
+  const [contractFeedback, setContractFeedback] =
+    useState<ContractGenerationSummary | null>(null);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [convertingId, setConvertingId] = useState<string | null>(null);
@@ -163,6 +182,31 @@ export function PropostasClient({
     void loadPropostas();
   }, [loadPropostas]);
 
+  useEffect(() => {
+    if (isPartner) return;
+    try {
+      const raw = window.sessionStorage.getItem("frdoc_last_proposal_contract");
+      if (!raw) return;
+      window.sessionStorage.removeItem("frdoc_last_proposal_contract");
+      const parsed = JSON.parse(raw) as ContractGenerationSummary;
+      if (parsed && parsed.id && parsed.contractPath && parsed.signPath) {
+        setContractFeedback(parsed);
+      }
+    } catch {
+      // ignora erro de leitura do sessionStorage
+    }
+  }, [isPartner]);
+
+  async function handleCopyContractSignLink(
+    signPath: string,
+    contractId: string
+  ) {
+    const url = `${window.location.origin}${signPath}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedContractId(contractId);
+    setTimeout(() => setCopiedContractId(null), 2200);
+  }
+
   const filteredPropostas = useMemo(() => {
     const q = search.trim().toLowerCase();
     return propostas.filter((p) => {
@@ -190,10 +234,13 @@ export function PropostasClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: nextStatus }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
         setError(data.error ?? "Erro ao atualizar status da proposta.");
         return;
+      }
+      if (data.contract) {
+        setContractFeedback(data.contract as ContractGenerationSummary);
       }
       await loadPropostas();
     } catch {
@@ -385,6 +432,101 @@ export function PropostasClient({
       {error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
           {error}
+        </div>
+      )}
+
+      {contractFeedback && (
+        <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/75 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-[#0F172A]">
+                {contractFeedback.created
+                  ? `Contrato gerado automaticamente${
+                      contractFeedback.proposalNumero
+                        ? ` para ${contractFeedback.proposalNumero}`
+                        : ""
+                    } (${contractFeedback.clinicName})`
+                  : `Contrato já vinculado${
+                      contractFeedback.proposalNumero
+                        ? ` a ${contractFeedback.proposalNumero}`
+                        : ""
+                    } (${contractFeedback.clinicName}) — reutilizado sem duplicidade`}
+              </p>
+              <p className="text-[#334155]">
+                Status:{" "}
+                <strong className="text-[#0F172A]">
+                  {
+                    CONTRACT_STATUS_META[
+                      normalizeContractStatus(contractFeedback.status)
+                    ].label
+                  }
+                </strong>{" "}
+                · {contractFeedback.planSnapshot} ·{" "}
+                <span className="font-mono-num">
+                  {formatBRL(contractFeedback.monthlyFeeSnapshot)}/mês
+                </span>
+              </p>
+              {contractFeedback.missingFields.length > 0 && (
+                <p className="text-[11px] text-amber-800">
+                  Pendente para envio direto:{" "}
+                  {contractFeedback.missingFields
+                    .map((f) => f.label)
+                    .join(", ")}
+                  . Revise ou complete no cadastro antes de enviar ao cliente.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+            <Link
+              href={contractFeedback.contractPath}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Abrir Contrato
+            </Link>
+            <button
+              type="button"
+              onClick={() =>
+                void handleCopyContractSignLink(
+                  contractFeedback.signPath,
+                  contractFeedback.id
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+            >
+              {copiedContractId === contractFeedback.id ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-[#059669]" />
+                  Link copiado
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-[#64748B]" />
+                  Copiar link /assinar
+                </>
+              )}
+            </button>
+            <a
+              href={contractFeedback.pdfPath}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5 text-[#64748B]" />
+              PDF
+            </a>
+            <button
+              type="button"
+              aria-label="Fechar aviso de contrato"
+              onClick={() => setContractFeedback(null)}
+              className="rounded-md p-1 text-[#64748B] transition hover:bg-emerald-100 hover:text-[#0F172A]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -738,22 +880,73 @@ export function PropostasClient({
                             </a>
                           )}
 
-                          {!isPartner && p.status === "ACEITA" && (
-                            <button
-                              type="button"
-                              onClick={() => void handleConvertToContract(p)}
-                              disabled={convertingId === p.id}
-                              title="Gerar contrato digital no HQ com os dados desta proposta aceita"
-                              className="inline-flex items-center gap-1 rounded-md bg-[#059669] px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                              {convertingId === p.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <FileSignature className="h-3 w-3" />
-                              )}
-                              Gerar Contrato
-                            </button>
-                          )}
+                          {!isPartner &&
+                            p.status === "ACEITA" &&
+                            (() => {
+                              const linkedContract = p.contracts?.[0] ?? null;
+                              if (linkedContract) {
+                                const cStatusMeta =
+                                  CONTRACT_STATUS_META[
+                                    normalizeContractStatus(
+                                      linkedContract.status
+                                    )
+                                  ];
+                                return (
+                                  <>
+                                    <Link
+                                      href={`/clinics/${linkedContract.clinicId}/contract`}
+                                      title={`Contrato vinculado (${cStatusMeta.label})`}
+                                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-[#059669] transition hover:bg-emerald-100"
+                                    >
+                                      <span
+                                        className={`h-1.5 w-1.5 rounded-full ${cStatusMeta.dotClass}`}
+                                      />
+                                      Contrato
+                                    </Link>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCopyContractSignLink(
+                                          `/assinar/${linkedContract.token}`,
+                                          linkedContract.id
+                                        )
+                                      }
+                                      title="Copiar link de assinatura eletrônica"
+                                      className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+                                    >
+                                      {copiedContractId === linkedContract.id ? (
+                                        <>
+                                          <Check className="h-3 w-3 text-[#059669]" />
+                                          Link copiado
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="h-3 w-3 text-[#64748B]" />
+                                          Link
+                                        </>
+                                      )}
+                                    </button>
+                                  </>
+                                );
+                              }
+
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleConvertToContract(p)}
+                                  disabled={convertingId === p.id}
+                                  title="Gerar contrato digital no HQ com os dados desta proposta aceita"
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#059669] px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  {convertingId === p.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <FileSignature className="h-3 w-3" />
+                                  )}
+                                  Gerar Contrato
+                                </button>
+                              );
+                            })()}
 
                           <button
                             type="button"

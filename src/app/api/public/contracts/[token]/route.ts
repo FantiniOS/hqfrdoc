@@ -91,6 +91,16 @@ export async function GET(
       );
     }
 
+    if (contract.status === "CANCELED") {
+      return NextResponse.json(
+        {
+          error:
+            "Esta revisão do contrato foi substituída por uma versão atualizada. Solicite o novo link à equipe FRdoc.",
+        },
+        { status: 410 }
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     if (searchParams.get("format") === "pdf") {
       if (contract.status !== "SIGNED") {
@@ -171,6 +181,16 @@ export async function POST(
       return NextResponse.json(
         { error: "Contrato não encontrado." },
         { status: 404 }
+      );
+    }
+
+    if (contract.status === "CANCELED") {
+      return NextResponse.json(
+        {
+          error:
+            "Esta revisão do contrato foi cancelada ou substituída e não pode mais ser assinada.",
+        },
+        { status: 410 }
       );
     }
 

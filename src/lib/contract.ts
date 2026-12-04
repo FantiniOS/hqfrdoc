@@ -8,7 +8,7 @@ import {
   getTodaySaoPaulo,
   parseDateInputToUTC,
 } from "@/lib/format";
-import { getClinicPlanMeta, INFRA_TYPE_LABELS } from "@/lib/pricing";
+import { getClinicPlanMeta, getInfraTypeLabel } from "@/lib/pricing";
 
 export type ContractStatusValue = "DRAFT" | "SENT" | "SIGNED";
 
@@ -143,11 +143,107 @@ export interface MissingFieldItem {
   source: "settings" | "clinic";
 }
 
+export interface ContractGenerationSummary {
+  id: string;
+  clinicId: string;
+  clinicName: string;
+  proposalId: string | null;
+  proposalNumero: string | null;
+  token: string;
+  status: string;
+  planSnapshot: string;
+  monthlyFeeSnapshot: number;
+  setupFeeSnapshot: number;
+  setupInstallments: number;
+  fidelityMonths: number;
+  startDate: string;
+  endDate: string;
+  documentHash: string;
+  contractPath: string;
+  signPath: string;
+  pdfPath: string;
+  created: boolean;
+  missingFields: MissingFieldItem[];
+}
+
+export interface ContractProposalContext {
+  numero: string;
+  modalidade: "MENSAL" | "ANUAL";
+  quantidadeMedicos: number;
+  setupTabelaCents: number;
+  setupFinalCents: number;
+  mensalidadeBaseCents: number;
+  mensalidadeFinalCents: number;
+  formaPagamentoSetup: string;
+  clinicaFundadora: boolean;
+  responsavelCargo?: string | null;
+  servicosOpcionais?: Array<{
+    id: string;
+    titulo: string;
+    valorCents: number | null;
+    sobConsulta: boolean;
+  }>;
+  observacoesComerciais?: string | null;
+}
+
+export function getClinicMissingContractFields(input: {
+  name?: string | null;
+  legalName?: string | null;
+  cnpj?: string | null;
+  address?: string | null;
+  responsibleName?: string | null;
+  legalRepName?: string | null;
+  legalRepCpf?: string | null;
+  subdomain?: string | null;
+}): MissingFieldItem[] {
+  const missing: MissingFieldItem[] = [];
+  if (!(input.legalName?.trim() || input.name?.trim())) {
+    missing.push({
+      key: "legalName",
+      label: "Razão Social da Clínica",
+      source: "clinic",
+    });
+  }
+  if (!input.cnpj?.trim()) {
+    missing.push({ key: "cnpj", label: "CNPJ da Clínica", source: "clinic" });
+  }
+  if (!input.address?.trim()) {
+    missing.push({
+      key: "address",
+      label: "Endereço da Clínica",
+      source: "clinic",
+    });
+  }
+  if (!(input.legalRepName?.trim() || input.responsibleName?.trim())) {
+    missing.push({
+      key: "legalRepName",
+      label: "Representante Legal da Clínica",
+      source: "clinic",
+    });
+  }
+  if (!input.legalRepCpf?.trim()) {
+    missing.push({
+      key: "legalRepCpf",
+      label: "CPF do Representante da Clínica",
+      source: "clinic",
+    });
+  }
+  if (!input.subdomain?.trim()) {
+    missing.push({
+      key: "subdomain",
+      label: "Subdomínio Dedicado da Clínica",
+      source: "clinic",
+    });
+  }
+  return missing;
+}
+
 export const PLACEHOLDER_TAG = "[PREENCHER]";
 
 export function buildContractPayload(
   clinic: ContractClinicInput,
-  settings: ContractSettingsInput
+  settings: ContractSettingsInput,
+  proposalContext?: ContractProposalContext | null
 ) {
   const missingFields: MissingFieldItem[] = [];
 
@@ -185,12 +281,16 @@ export function buildContractPayload(
     : null;
 
   const clinicRep = clinic.legalRepName?.trim() || clinic.responsibleName?.trim();
-  const planMeta = getClinicPlanMeta(clinic.planTier, clinic.activeDoctors);
+  const activeDoctorsCount = Math.max(1, Math.trunc(clinic.activeDoctors || 1));
+  const planMeta = getClinicPlanMeta(clinic.planTier, activeDoctorsCount);
   const planRangeText = getTierDoctorRangeText(
     clinic.planTier,
-    clinic.activeDoctors
+    activeDoctorsCount
   );
-  const planLabel = `${planMeta.label} (${planRangeText})`;
+  const planLabel =
+    proposalContext?.modalidade === "ANUAL"
+      ? `${planMeta.label} (${planRangeText}) — Anual (12m)`
+      : `${planMeta.label} (${planRangeText})`;
   const setupInstallments = Math.max(1, Math.trunc(clinic.setupInstallments ?? 1));
   const penaltyPct = settings.defaultFidelityPenaltyPct ?? 30;
   const suspensionDays = settings.defaultSuspensionDays || 15;
@@ -282,7 +382,7 @@ export function buildContractPayload(
     ),
     DATA_INICIO: formatDateBR(startDate),
     DATA_FIM_FIDELIDADE: formatDateBR(endDate),
-    INFRA_DESCRICAO: INFRA_TYPE_LABELS[clinic.infraType],
+    INFRA_DESCRICAO: getInfraTypeLabel(clinic.infraType),
   };
 
   const contentSnapshot = [
@@ -343,6 +443,7 @@ export function buildContractPayload(
     `• Clínica Contratante: ${v.CLINICA_RAZAO_SOCIAL} — CNPJ ${v.CLINICA_CNPJ}`,
     `• Endereço de Acesso Dedicado: ${v.CLINICA_SUBDOMINIO}`,
     `• Plano Contratado: ${v.FAIXA_PLANO} (${v.LIMITE_MEDICOS})`,
+    `• Médicos Ativos Contratados: ${activeDoctorsCount} ${activeDoctorsCount === 1 ? "médico ativo" : "médicos ativos"} (usuários de recepção e diretoria inclusos)`,
     `• Condição Especial (Abertura / Primeiras 5): ${v.IS_FOUNDER_LABEL}`,
     `• Valor da Mensalidade: ${v.VALOR_MENSAL_FORMATADO}`,
     `• Dia de Vencimento: Todo dia ${v.DIA_VENCIMENTO} de cada mês`,
@@ -350,6 +451,66 @@ export function buildContractPayload(
     `• Prazo de Fidelidade: ${v.MESES_FIDELIDADE} meses (${v.DATA_INICIO} a ${v.DATA_FIM_FIDELIDADE})`,
     `• Multa por Rescisão Antecipada: ${v.PERCENTUAL_MULTA_FIDELIDADE}% sobre as mensalidades restantes`,
     `• Infraestrutura Alocada: Servidor Dedicado Isolado (${v.INFRA_DESCRICAO})`,
+    ...(proposalContext
+      ? [
+          `• Proposta Comercial de Origem: ${proposalContext.numero}`,
+          proposalContext.modalidade === "ANUAL"
+            ? `• Modalidade de Cobrança: Plano Anual (12 meses) — ${formatBRL(clinic.monthlyFeeCents * 12)}/ano (12x ${v.VALOR_MENSAL_FORMATADO} · ${proposalContext.formaPagamentoSetup})`
+            : `• Modalidade de Cobrança: Mensal (${proposalContext.formaPagamentoSetup})`,
+          ...(proposalContext.setupTabelaCents > 0 &&
+          proposalContext.setupFinalCents < proposalContext.setupTabelaCents
+            ? [
+                `• Desconto Comercial (Setup): ${formatBRL(
+                  proposalContext.setupTabelaCents -
+                    proposalContext.setupFinalCents
+                )} (${Math.round(
+                  ((proposalContext.setupTabelaCents -
+                    proposalContext.setupFinalCents) /
+                    proposalContext.setupTabelaCents) *
+                    100
+                )}% OFF sobre tabela de ${formatBRL(
+                  proposalContext.setupTabelaCents
+                )})`,
+              ]
+            : []),
+          ...(proposalContext.mensalidadeBaseCents > 0 &&
+          proposalContext.mensalidadeFinalCents <
+            proposalContext.mensalidadeBaseCents
+            ? [
+                `• Desconto Comercial (Mensalidade): ${formatBRL(
+                  proposalContext.mensalidadeBaseCents -
+                    proposalContext.mensalidadeFinalCents
+                )}/mês (${Math.round(
+                  ((proposalContext.mensalidadeBaseCents -
+                    proposalContext.mensalidadeFinalCents) /
+                    proposalContext.mensalidadeBaseCents) *
+                    100
+                )}% OFF sobre base de ${formatBRL(
+                  proposalContext.mensalidadeBaseCents
+                )}/mês)`,
+              ]
+            : []),
+          ...(proposalContext.servicosOpcionais &&
+          proposalContext.servicosOpcionais.length > 0
+            ? [
+                `• Serviços Opcionais Contratados: ${proposalContext.servicosOpcionais
+                  .map((o) =>
+                    o.sobConsulta || o.valorCents === null
+                      ? `${o.titulo} (Sob consulta)`
+                      : `${o.titulo} (${formatBRL(o.valorCents)})`
+                  )
+                  .join("; ")}`,
+              ]
+            : []),
+          ...(proposalContext.observacoesComerciais?.trim()
+            ? [
+                `• Observações Comerciais: ${proposalContext.observacoesComerciais
+                  .trim()
+                  .replace(/\s+/g, " ")}`,
+              ]
+            : []),
+        ]
+      : []),
     ``,
     `=== PAGE_BREAK ===`,
     `ANEXO II — TERMO DE PROTEÇÃO DE DADOS PESSOAIS (DPA — LGPD)`,

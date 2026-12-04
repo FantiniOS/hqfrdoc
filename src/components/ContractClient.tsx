@@ -48,6 +48,10 @@ export interface InternalContractView {
   signerIp: string | null;
   signerUserAgent: string | null;
   createdAt: string;
+  proposal?: {
+    id: string;
+    numero: string;
+  } | null;
 }
 
 export function ContractClient({
@@ -76,7 +80,11 @@ export function ContractClient({
       const res = await fetch("/api/contracts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clinicId: clinic.id }),
+        body: JSON.stringify({
+          clinicId: clinic.id,
+          reuseExisting: false,
+          statusMode: "force_sent",
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -131,9 +139,19 @@ export function ContractClient({
             Voltar
           </Link>
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-[#0F172A]">
-              Contrato — {clinic.name}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-semibold tracking-tight text-[#0F172A]">
+                Contrato — {clinic.name}
+              </h1>
+              {latestContract?.proposal && (
+                <Link
+                  href={`/propostas/${latestContract.proposal.id}/editar`}
+                  className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono-num text-[11px] font-semibold text-[#059669] transition hover:bg-emerald-100"
+                >
+                  Proposta {latestContract.proposal.numero}
+                </Link>
+              )}
+            </div>
             <p className="text-xs text-[#64748B]">
               Assinatura eletrônica própria com hash SHA-256 e geração nativa de PDF A4.
             </p>

@@ -6,6 +6,7 @@ import {
   requireAdminApiSession,
   requireApiSession,
 } from "@/lib/auth-server";
+import { ensureContractForProposal } from "@/lib/contract-automation";
 import { parseDateInputToUTC } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import {
@@ -105,6 +106,22 @@ export async function GET(
             status: true,
           },
         },
+        contracts:
+          session.role === "ADMIN"
+            ? {
+                where: { status: { not: "CANCELED" } },
+                orderBy: { createdAt: "desc" },
+                take: 1,
+                select: {
+                  id: true,
+                  clinicId: true,
+                  token: true,
+                  status: true,
+                  signedAt: true,
+                  createdAt: true,
+                },
+              }
+            : false,
       },
     });
 
@@ -326,8 +343,65 @@ export async function PATCH(
         cliente: {
           select: { id: true, name: true, status: true },
         },
+        contracts: !isPartner
+          ? {
+              where: { status: { not: "CANCELED" } },
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: {
+                id: true,
+                clinicId: true,
+                token: true,
+                status: true,
+                signedAt: true,
+                createdAt: true,
+              },
+            }
+          : false,
       },
     });
+
+    // Gatilho 1 — Aprovação de Proposta Comercial (Proposal -> Clinic + Contract)
+    // Executa automaticamente quando ADMIN aprova (status === "ACEITA") com idempotência total.
+    if (!isPartner && updated.status === "ACEITA") {
+      const autoResult = await ensureContractForProposal(updated.id);
+
+      const reloaded = await prisma.propostaComercial.findUnique({
+        where: { id: updated.id },
+        include: {
+          parceiro: {
+            select: { id: true, name: true },
+          },
+          cliente: {
+            select: { id: true, name: true, status: true },
+          },
+          contracts: {
+            where: { status: { not: "CANCELED" } },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: {
+              id: true,
+              clinicId: true,
+              token: true,
+              status: true,
+              signedAt: true,
+              createdAt: true,
+            },
+          },
+        },
+      });
+
+      const responseProposta = reloaded ?? updated;
+      return NextResponse.json({
+        proposta: {
+          ...responseProposta,
+          servicosOpcionais: normalizeServicosOpcionais(
+            responseProposta.servicosOpcionais
+          ),
+        },
+        contract: autoResult.contractSummary,
+      });
+    }
 
     return NextResponse.json({
       proposta: {
@@ -336,6 +410,7 @@ export async function PATCH(
           updated.servicosOpcionais
         ),
       },
+      contract: null,
     });
   } catch (err) {
     console.error("[api/propostas/[id] PATCH] Erro:", err);

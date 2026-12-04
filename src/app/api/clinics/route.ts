@@ -3,6 +3,10 @@ import { Prisma, type ClinicStatus } from "@prisma/client";
 import { z } from "zod";
 import { forbiddenResponse, requireApiSession } from "@/lib/auth-server";
 import {
+  createContractRecordForClinicInTx,
+  toContractGenerationSummary,
+} from "@/lib/contract-automation";
+import {
   addOneYearUTC,
   getTodaySaoPaulo,
   normalizeSubdomain,
@@ -81,6 +85,7 @@ const adminClinicPayloadSchema = z.object({
   infraCostCents: z.coerce.number().int().min(0).default(0),
   technicalNotes: z.string().trim().optional().nullable(),
   parceiroId: z.string().trim().optional().nullable(),
+  generateContract: z.boolean().optional().default(false),
 });
 
 const partnerIndicationSchema = z.object({
@@ -181,10 +186,12 @@ export async function GET(request: Request) {
             },
           },
           contracts: {
+            where: { status: { not: "CANCELED" } },
             orderBy: { createdAt: "desc" },
             take: 1,
             select: {
               id: true,
+              proposalId: true,
               token: true,
               status: true,
               signedAt: true,
@@ -326,40 +333,90 @@ export async function POST(request: Request) {
       }
     }
 
+    const clinicCreateData = {
+      name: data.name,
+      legalName: data.legalName?.trim() || null,
+      cnpj: data.cnpj?.trim() || null,
+      address: data.address?.trim() || null,
+      responsibleName: data.responsibleName,
+      legalRepName: data.legalRepName?.trim() || null,
+      legalRepCpf: data.legalRepCpf?.trim() || null,
+      whatsapp: data.whatsapp,
+      email: data.email?.trim() || null,
+      subdomain: normalizeSubdomain(data.subdomain),
+      status: data.status,
+      activeDoctors: data.activeDoctors,
+      planTier: data.planTier ?? official.tier,
+      isFounder: data.isFounder,
+      setupFee: Number((data.setupFeeCents / 100).toFixed(2)),
+      setupFeeCents: data.setupFeeCents,
+      setupInstallments: data.setupInstallments ?? null,
+      monthlyFeeCents: data.monthlyFeeCents,
+      dueDay: data.dueDay,
+      startDate,
+      nextAdjustmentDate,
+      contractStartDate,
+      fidelityMonths: data.fidelityMonths ?? null,
+      contractStatus: data.contractStatus,
+      infraType: data.infraType,
+      infraCostCents: data.infraCostCents,
+      technicalNotes: data.technicalNotes?.trim() || null,
+      parceiroId: linkedParceiroId,
+    };
+
+    // Gatilho 2 — Cadastro de Clínica com geração automática de contrato na mesma transação
+    if (data.generateContract) {
+      const settings = await getOrCreateSettings();
+      const effectiveContractStart = contractStartDate ?? startDate;
+      const effectiveFidelity =
+        data.fidelityMonths ?? settings.defaultFidelityMonths ?? 12;
+      const effectiveInstallments = data.setupInstallments ?? 1;
+
+      const txResult = await prisma.$transaction(async (tx) => {
+        const createdClinic = await tx.clinic.create({
+          data: {
+            ...clinicCreateData,
+            contractStartDate: effectiveContractStart,
+            fidelityMonths: effectiveFidelity,
+            setupInstallments: effectiveInstallments,
+          },
+        });
+
+        const contractResult = await createContractRecordForClinicInTx(
+          tx,
+          createdClinic,
+          settings,
+          {
+            proposalId: null,
+            proposalContext: null,
+            statusMode: "auto",
+            startDateOverride: effectiveContractStart,
+            fidelityMonthsOverride: effectiveFidelity,
+            setupInstallmentsOverride: effectiveInstallments,
+            cancelPreviousUnsigned: false,
+          }
+        );
+
+        return {
+          clinic: contractResult.clinic,
+          contract: toContractGenerationSummary({
+            contract: contractResult.contract,
+            clinicName: contractResult.clinic.name,
+            proposalNumero: null,
+            created: true,
+            missingFields: contractResult.missingFields,
+          }),
+        };
+      });
+
+      return NextResponse.json(txResult, { status: 201 });
+    }
+
     const clinic = await prisma.clinic.create({
-      data: {
-        name: data.name,
-        legalName: data.legalName?.trim() || null,
-        cnpj: data.cnpj?.trim() || null,
-        address: data.address?.trim() || null,
-        responsibleName: data.responsibleName,
-        legalRepName: data.legalRepName?.trim() || null,
-        legalRepCpf: data.legalRepCpf?.trim() || null,
-        whatsapp: data.whatsapp,
-        email: data.email?.trim() || null,
-        subdomain: normalizeSubdomain(data.subdomain),
-        status: data.status,
-        activeDoctors: data.activeDoctors,
-        planTier: data.planTier ?? official.tier,
-        isFounder: data.isFounder,
-        setupFee: Number((data.setupFeeCents / 100).toFixed(2)),
-        setupFeeCents: data.setupFeeCents,
-        setupInstallments: data.setupInstallments ?? null,
-        monthlyFeeCents: data.monthlyFeeCents,
-        dueDay: data.dueDay,
-        startDate,
-        nextAdjustmentDate,
-        contractStartDate,
-        fidelityMonths: data.fidelityMonths ?? null,
-        contractStatus: data.contractStatus,
-        infraType: data.infraType,
-        infraCostCents: data.infraCostCents,
-        technicalNotes: data.technicalNotes?.trim() || null,
-        parceiroId: linkedParceiroId,
-      },
+      data: clinicCreateData,
     });
 
-    return NextResponse.json({ clinic }, { status: 201 });
+    return NextResponse.json({ clinic, contract: null }, { status: 201 });
   } catch (err) {
     if (
       err instanceof Prisma.PrismaClientKnownRequestError &&

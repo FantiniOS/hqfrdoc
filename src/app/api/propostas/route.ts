@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { Prisma, type PropostaStatus } from "@prisma/client";
 import { z } from "zod";
 import { forbiddenResponse, requireApiSession } from "@/lib/auth-server";
+import {
+  ensureContractForProposal,
+  type ContractGenerationSummary,
+} from "@/lib/contract-automation";
 import { getTodaySaoPaulo, parseDateInputToUTC } from "@/lib/format";
 import { prisma } from "@/lib/prisma";
 import {
@@ -173,13 +177,36 @@ export async function GET(request: Request) {
               contracts:
                 session.role === "ADMIN"
                   ? {
+                      where: { status: { not: "CANCELED" } },
                       orderBy: { createdAt: "desc" },
                       take: 1,
-                      select: { id: true, status: true },
+                      select: {
+                        id: true,
+                        clinicId: true,
+                        token: true,
+                        status: true,
+                        signedAt: true,
+                      },
                     }
                   : false,
             },
           },
+          contracts:
+            session.role === "ADMIN"
+              ? {
+                  where: { status: { not: "CANCELED" } },
+                  orderBy: { createdAt: "desc" },
+                  take: 1,
+                  select: {
+                    id: true,
+                    clinicId: true,
+                    token: true,
+                    status: true,
+                    signedAt: true,
+                    createdAt: true,
+                  },
+                }
+              : false,
         },
         orderBy: [{ createdAt: "desc" }],
       }),
@@ -397,15 +424,39 @@ export async function POST(request: Request) {
       );
     }
 
+    // Gatilho 1 — Caso o ADMIN já crie a proposta com status ACEITA, dispara automaticamente o contrato
+    let contractSummary: ContractGenerationSummary | null = null;
+    let finalCreated = created;
+    if (!isPartner && created.status === "ACEITA") {
+      const autoResult = await ensureContractForProposal(created.id);
+      contractSummary = autoResult.contractSummary;
+
+      const reloaded = await prisma.propostaComercial.findUnique({
+        where: { id: created.id },
+        include: {
+          parceiro: {
+            select: { id: true, name: true },
+          },
+          cliente: {
+            select: { id: true, name: true, status: true },
+          },
+        },
+      });
+      if (reloaded) {
+        finalCreated = reloaded;
+      }
+    }
+
     return NextResponse.json(
       {
         proposta: {
-          ...created,
+          ...finalCreated,
           servicosOpcionais: normalizeServicosOpcionais(
-            created.servicosOpcionais
+            finalCreated.servicosOpcionais
           ),
         },
-        pdfPath: `/api/propostas/${created.id}/pdf`,
+        pdfPath: `/api/propostas/${finalCreated.id}/pdf`,
+        contract: contractSummary,
       },
       { status: 201 }
     );

@@ -391,11 +391,38 @@ export const CLINIC_STATUS_META: Record<
   },
 };
 
+export const DEFAULT_INFRA_TYPE: InfraType = "ORACLE_ALWAYS_FREE";
+
+/**
+ * Rótulos oficiais da arquitetura atual (VPS Docker com banco isolado por clínica),
+ * preservando compatibilidade total com os valores legados do enum InfraType no PostgreSQL
+ * sem necessidade de migração destrutiva.
+ */
 export const INFRA_TYPE_LABELS: Record<InfraType, string> = {
-  ORACLE_ALWAYS_FREE: "Oracle Always Free",
-  ORACLE_DEDICATED_VM: "VM Oracle Dedicada",
+  ORACLE_ALWAYS_FREE: "VPS Docker (Banco Isolado)",
+  ORACLE_DEDICATED_VM: "VPS Dedicada",
   PAID_DEDICATED_DB: "Banco Pago Dedicado",
 };
+
+const LEGACY_INFRA_LABEL_MAP: Record<string, string> = {
+  "oracle always free": INFRA_TYPE_LABELS.ORACLE_ALWAYS_FREE,
+  "vm oracle dedicada": INFRA_TYPE_LABELS.ORACLE_DEDICATED_VM,
+  "banco pago dedicado": INFRA_TYPE_LABELS.PAID_DEDICATED_DB,
+};
+
+export function getInfraTypeLabel(
+  infraType: InfraType | string | null | undefined
+): string {
+  if (!infraType) return INFRA_TYPE_LABELS[DEFAULT_INFRA_TYPE];
+  if (infraType in INFRA_TYPE_LABELS) {
+    return INFRA_TYPE_LABELS[infraType as InfraType];
+  }
+  const normalized = infraType.trim().toLowerCase();
+  if (normalized in LEGACY_INFRA_LABEL_MAP) {
+    return LEGACY_INFRA_LABEL_MAP[normalized];
+  }
+  return INFRA_TYPE_LABELS[DEFAULT_INFRA_TYPE];
+}
 
 export const INVOICE_TYPE_LABELS: Record<InvoiceType, string> = {
   MONTHLY: "Mensalidade",

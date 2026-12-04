@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ContractClient } from "@/components/ContractClient";
 import { getServerSession, requireAdminPageSession } from "@/lib/auth-server";
 import { buildContractPayload } from "@/lib/contract";
+import { buildProposalContractContext } from "@/lib/contract-automation";
 import { getOrCreateSettings } from "@/lib/hq-data";
 import { prisma } from "@/lib/prisma";
 
@@ -43,8 +44,12 @@ export default async function ClinicContractPage({
       where: { id },
       include: {
         contracts: {
+          where: { status: { not: "CANCELED" } },
           orderBy: { createdAt: "desc" },
           take: 1,
+          include: {
+            proposal: true,
+          },
         },
       },
     }),
@@ -55,8 +60,11 @@ export default async function ClinicContractPage({
     notFound();
   }
 
-  const previewBuilt = buildContractPayload(clinic, settings);
   const latest = clinic.contracts[0] ?? null;
+  const proposalContext = latest?.proposal
+    ? buildProposalContractContext(latest.proposal)
+    : null;
+  const previewBuilt = buildContractPayload(clinic, settings, proposalContext);
 
   return (
     <ContractClient
@@ -90,6 +98,12 @@ export default async function ClinicContractPage({
               signerIp: latest.signerIp,
               signerUserAgent: latest.signerUserAgent,
               createdAt: latest.createdAt.toISOString(),
+              proposal: latest.proposal
+                ? {
+                    id: latest.proposal.id,
+                    numero: latest.proposal.numero,
+                  }
+                : null,
             }
           : null
       }

@@ -1017,7 +1017,7 @@ export function InvestorsAdminClient() {
                   required
                   value={expDescricao}
                   onChange={(e) => setExpDescricao(e.target.value)}
-                  placeholder="Ex.: Registro de marca no INPI / VPS Oracle"
+                  placeholder="Ex.: Registro de marca no INPI / Servidor VPS"
                   className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#0F172A] outline-none focus:border-[#059669]"
                 />
               </div>

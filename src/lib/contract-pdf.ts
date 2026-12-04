@@ -289,6 +289,38 @@ export async function generateContractPdfBytes(
         ],
       ];
 
+      // Preserva no PDF eventuais linhas extras do Anexo I (ex.: médicos contratados, proposta de origem, descontos e opcionais)
+      const standardAnexoKeys = new Set([
+        "clinica contratante",
+        "endereco de acesso dedicado",
+        "plano contratado",
+        "condicao especial (abertura / primeiras 5)",
+        "valor da mensalidade",
+        "dia de vencimento",
+        "taxa de implantacao (setup)",
+        "prazo de fidelidade",
+        "multa por rescisao antecipada",
+        "infraestrutura alocada",
+      ]);
+
+      for (const rawBullet of lines.slice(1)) {
+        const trimmedBullet = rawBullet.trim();
+        if (!trimmedBullet.startsWith("•")) continue;
+        const stripped = trimmedBullet.replace(/^•\s*/, "");
+        const colonIdx = stripped.indexOf(":");
+        if (colonIdx <= 0) continue;
+        const rawLabel = stripped.slice(0, colonIdx).trim();
+        const rawValue = stripped.slice(colonIdx + 1).trim();
+        if (!rawLabel || !rawValue) continue;
+        const normKey = rawLabel
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase();
+        if (!standardAnexoKeys.has(normKey)) {
+          summaryRows.push([rawLabel, rawValue]);
+        }
+      }
+
       const col1Width = 175;
       const col2Width = CONTENT_WIDTH - col1Width;
 

@@ -48,7 +48,25 @@ export default async function EditarPropostaPage({
   const { id } = await params;
 
   const [proposta, clinics] = await Promise.all([
-    prisma.propostaComercial.findUnique({ where: { id } }),
+    prisma.propostaComercial.findUnique({
+      where: { id },
+      include: {
+        contracts: !isPartner
+          ? {
+              where: { status: { not: "CANCELED" } },
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: {
+                id: true,
+                clinicId: true,
+                token: true,
+                status: true,
+                signedAt: true,
+              },
+            }
+          : false,
+      },
+    }),
     prisma.clinic.findMany({
       where: isPartner ? { parceiroId: session.uid ?? "__none__" } : undefined,
       orderBy: [{ name: "asc" }],
@@ -106,6 +124,20 @@ export default async function EditarPropostaPage({
           proposta.servicosOpcionais
         ),
         observacoesComerciais: proposta.observacoesComerciais,
+        linkedContract:
+          !isPartner &&
+          Array.isArray(proposta.contracts) &&
+          proposta.contracts[0]
+            ? {
+                id: proposta.contracts[0].id,
+                clinicId: proposta.contracts[0].clinicId,
+                token: proposta.contracts[0].token,
+                status: proposta.contracts[0].status,
+                signedAt: proposta.contracts[0].signedAt
+                  ? proposta.contracts[0].signedAt.toISOString()
+                  : null,
+              }
+            : null,
       }}
     />
   );

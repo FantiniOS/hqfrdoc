@@ -92,6 +92,13 @@ export interface InitialPropostaData {
   diaVencimento: number;
   servicosOpcionais: ServicoOpcionalItem[];
   observacoesComerciais: string | null;
+  linkedContract?: {
+    id: string;
+    clinicId: string;
+    token: string;
+    status: string;
+    signedAt: string | null;
+  } | null;
 }
 
 interface OptionalState {
@@ -305,6 +312,7 @@ export function PropostaEditorClient({
   const [saving, setSaving] = useState(false);
   const [converting, setConverting] = useState(false);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [copiedContractLink, setCopiedContractLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Sincroniza inputs de preço quando quantidade de médicos, modalidade ou condição Abertura mudar (se não estiver em override manual)
@@ -625,6 +633,16 @@ export function PropostaEditorClient({
       }
 
       const savedId = data.proposta?.id ?? initialProposta?.id;
+      if (data.contract) {
+        try {
+          window.sessionStorage.setItem(
+            "frdoc_last_proposal_contract",
+            JSON.stringify(data.contract)
+          );
+        } catch {
+          // ignora erro de storage
+        }
+      }
       if (pdfAction === "download" && savedId) {
         window.open(
           `/api/propostas/${savedId}/pdf`,
@@ -669,6 +687,16 @@ export function PropostaEditorClient({
     await navigator.clipboard.writeText(message);
     setCopiedWa(true);
     setTimeout(() => setCopiedWa(false), 2200);
+  }
+
+  async function handleCopyLinkedContractLink() {
+    const token = initialProposta?.linkedContract?.token;
+    if (!token) return;
+    await navigator.clipboard.writeText(
+      `${window.location.origin}/assinar/${token}`
+    );
+    setCopiedContractLink(true);
+    setTimeout(() => setCopiedContractLink(false), 2200);
   }
 
   async function handleConvertToContract() {
@@ -741,21 +769,51 @@ export function PropostaEditorClient({
             </>
           )}
 
-          {!isPartner && isEditing && status === "ACEITA" && (
-            <button
-              type="button"
-              onClick={() => void handleConvertToContract()}
-              disabled={converting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
-            >
-              {converting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FileSignature className="h-3.5 w-3.5 text-emerald-400" />
-              )}
-              Gerar Contrato
-            </button>
-          )}
+          {!isPartner &&
+            isEditing &&
+            status === "ACEITA" &&
+            (initialProposta?.linkedContract ? (
+              <>
+                <Link
+                  href={`/clinics/${initialProposta.linkedContract.clinicId}/contract`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <FileSignature className="h-3.5 w-3.5" />
+                  Abrir Contrato
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLinkedContractLink()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+                >
+                  {copiedContractLink ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#059669]" />
+                      Link copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-[#64748B]" />
+                      Copiar link /assinar
+                    </>
+                  )}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleConvertToContract()}
+                disabled={converting}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+              >
+                {converting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileSignature className="h-3.5 w-3.5 text-emerald-400" />
+                )}
+                Gerar Contrato
+              </button>
+            ))}
         </div>
       </div>
 
@@ -1432,6 +1490,17 @@ export function PropostaEditorClient({
                 </div>
               </div>
             </div>
+
+            {!isPartner && status === "ACEITA" && (
+              <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-[11px] text-emerald-950">
+                <FileSignature className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
+                <span>
+                  {initialProposta?.linkedContract
+                    ? "Esta proposta já possui contrato digital vinculado. Alterações salvas mantêm o vínculo existente sem criar duplicidade."
+                    : "Ao salvar com status Aceita, o sistema vinculará a clínica (sem duplicar por CNPJ/e-mail) e gerará automaticamente o contrato digital com os dados desta proposta."}
+                </span>
+              </div>
+            )}
 
             {/* Faixa informativa de Garantia 15 dias + Escopo incluso */}
             <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-[11px] text-indigo-950">

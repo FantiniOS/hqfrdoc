@@ -185,6 +185,8 @@ model PropostaComercial {
   parceiroId            String?
   parceiro              User?          @relation(fields: [parceiroId], references: [id], onDelete: SetNull)
 
+  contracts             Contract[]
+
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
@@ -196,12 +198,14 @@ model PropostaComercial {
 }
 
 model Contract {
-  id                      String    @id @default(cuid())
+  id                      String             @id @default(cuid())
   clinicId                String
-  clinic                  Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  clinic                  Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  proposalId              String?
+  proposal                PropostaComercial? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
 
-  token                   String    @unique // 48 chars hex criptográfico
-  status                  String    @default("SENT") // DRAFT | SENT | SIGNED
+  token                   String             @unique // 48 chars hex criptográfico
+  status                  String             @default("SENT") // DRAFT | SENT | SIGNED | CANCELED
   contentSnapshot         String    @db.Text
   documentHash            String    // SHA-256 de contentSnapshot
 
@@ -235,6 +239,7 @@ model Contract {
   updatedAt               DateTime  @updatedAt
 
   @@index([clinicId])
+  @@index([proposalId])
   @@index([status])
   @@index([createdAt])
 }

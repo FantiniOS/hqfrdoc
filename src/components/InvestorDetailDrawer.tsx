@@ -1369,7 +1369,7 @@ export function InvestorDetailDrawer({
                       type="text"
                       value={appFornecedor}
                       onChange={(e) => setAppFornecedor(e.target.value)}
-                      placeholder="Ex.: Oracle Cloud / INPI / Escritório Jurídico"
+                      placeholder="Ex.: Servidor VPS / INPI / Escritório Jurídico"
                       className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] outline-none focus:border-[#059669]"
                     />
                   </div>
