@@ -404,9 +404,14 @@ export const INFRA_TYPE_LABELS: Record<InfraType, string> = {
   PAID_DEDICATED_DB: "Banco Pago Dedicado",
 };
 
-const LEGACY_INFRA_LABEL_MAP: Record<string, string> = {
+const INFRA_LABEL_LOOKUP: Record<string, string> = {
+  oracle_always_free: INFRA_TYPE_LABELS.ORACLE_ALWAYS_FREE,
+  oracle_dedicated_vm: INFRA_TYPE_LABELS.ORACLE_DEDICATED_VM,
+  paid_dedicated_db: INFRA_TYPE_LABELS.PAID_DEDICATED_DB,
   "oracle always free": INFRA_TYPE_LABELS.ORACLE_ALWAYS_FREE,
   "vm oracle dedicada": INFRA_TYPE_LABELS.ORACLE_DEDICATED_VM,
+  "vps docker (banco isolado)": INFRA_TYPE_LABELS.ORACLE_ALWAYS_FREE,
+  "vps dedicada": INFRA_TYPE_LABELS.ORACLE_DEDICATED_VM,
   "banco pago dedicado": INFRA_TYPE_LABELS.PAID_DEDICATED_DB,
 };
 
@@ -418,8 +423,13 @@ export function getInfraTypeLabel(
     return INFRA_TYPE_LABELS[infraType as InfraType];
   }
   const normalized = infraType.trim().toLowerCase();
-  if (normalized in LEGACY_INFRA_LABEL_MAP) {
-    return LEGACY_INFRA_LABEL_MAP[normalized];
+  if (normalized in INFRA_LABEL_LOOKUP) {
+    return INFRA_LABEL_LOOKUP[normalized];
+  }
+  if (normalized.includes("oracle")) {
+    return normalized.includes("dedicad") || normalized.includes("dedicated")
+      ? INFRA_TYPE_LABELS.ORACLE_DEDICATED_VM
+      : INFRA_TYPE_LABELS.ORACLE_ALWAYS_FREE;
   }
   return INFRA_TYPE_LABELS[DEFAULT_INFRA_TYPE];
 }

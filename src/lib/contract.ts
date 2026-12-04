@@ -84,6 +84,28 @@ export function getFidelityEndDate(
   return addMonthsUTC(parsed, safeMonths);
 }
 
+export function formatCpfMask(value: string | null | undefined): string {
+  if (!value) return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 11) {
+    return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
+  }
+  return trimmed;
+}
+
+export function formatCnpjMask(value: string | null | undefined): string {
+  if (!value) return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 14) {
+    return `${digits.slice(0, 2)}.${digits.slice(2, 5)}.${digits.slice(5, 8)}/${digits.slice(8, 12)}-${digits.slice(12)}`;
+  }
+  return trimmed;
+}
+
 export function formatSetupInstallmentsLabel(
   setupFeeCents: number,
   installments: number | null | undefined
@@ -307,7 +329,7 @@ export function buildContractPayload(
       "settings"
     ),
     HQ_CNPJ: requireField(
-      settings.companyCnpj,
+      formatCnpjMask(settings.companyCnpj),
       "companyCnpj",
       "CNPJ da Contratada",
       "settings"
@@ -325,7 +347,7 @@ export function buildContractPayload(
       "settings"
     ),
     HQ_CPF_REPRESENTANTE: requireField(
-      settings.companyRepCpf,
+      formatCpfMask(settings.companyRepCpf),
       "companyRepCpf",
       "CPF do Representante da Contratada",
       "settings"
@@ -336,7 +358,12 @@ export function buildContractPayload(
       "Razão Social da Clínica",
       "clinic"
     ),
-    CLINICA_CNPJ: requireField(clinic.cnpj, "cnpj", "CNPJ da Clínica", "clinic"),
+    CLINICA_CNPJ: requireField(
+      formatCnpjMask(clinic.cnpj),
+      "cnpj",
+      "CNPJ da Clínica",
+      "clinic"
+    ),
     CLINICA_ENDERECO: requireField(
       clinic.address,
       "address",
@@ -350,7 +377,7 @@ export function buildContractPayload(
       "clinic"
     ),
     CLINICA_CPF_RESPONSAVEL: requireField(
-      clinic.legalRepCpf,
+      formatCpfMask(clinic.legalRepCpf),
       "legalRepCpf",
       "CPF do Representante da Clínica",
       "clinic"
@@ -450,7 +477,7 @@ export function buildContractPayload(
     `• Taxa de Implantação (Setup): ${v.VALOR_SETUP_FORMATADO} (${v.PARCELAMENTO_SETUP})`,
     `• Prazo de Fidelidade: ${v.MESES_FIDELIDADE} meses (${v.DATA_INICIO} a ${v.DATA_FIM_FIDELIDADE})`,
     `• Multa por Rescisão Antecipada: ${v.PERCENTUAL_MULTA_FIDELIDADE}% sobre as mensalidades restantes`,
-    `• Infraestrutura Alocada: Servidor Dedicado Isolado (${v.INFRA_DESCRICAO})`,
+    `• Infraestrutura Alocada: Ambiente Isolado — ${v.INFRA_DESCRICAO}`,
     ...(proposalContext
       ? [
           `• Proposta Comercial de Origem: ${proposalContext.numero}`,
@@ -514,12 +541,13 @@ export function buildContractPayload(
     ``,
     `=== PAGE_BREAK ===`,
     `ANEXO II — TERMO DE PROTEÇÃO DE DADOS PESSOAIS (DPA — LGPD)`,
-    `1. Papéis Legais: Para fins da Lei Geral de Proteção de Dados Pessoais (Lei nº 13.709/2018), a CONTRATANTE atua como Controladora dos dados pessoais e dados pessoais sensíveis de saúde de seus pacientes e colaboradores, e a CONTRATADA atua estritamente como Operadora, tratando os dados exclusivamente conforme as finalidades deste contrato.`,
-    `2. Base Legal e Consentimento: Compete exclusivamente à CONTRATANTE assegurar base legal adequada para a coleta e inserção dos dados de pacientes no sistema, bem como atender às solicitações dos titulares de dados.`,
-    `3. Medidas Técnicas de Segurança: A CONTRATADA adota medidas proporcionais à sensibilidade dos dados de saúde, incluindo isolamento em servidor e banco de dados exclusivos por clínica, criptografia em trânsito (HTTPS/TLS), controle restrito de acesso administrativo e rotina de backups diários criptografados.`,
-    `4. Suboperadores: A CONTRATANTE autoriza a utilização de provedores de infraestrutura em nuvem/datacenter localizados no Brasil e serviços essenciais de armazenamento de backup, permanecendo a CONTRATADA responsável pela observância de padrões de segurança equivalentes.`,
-    `5. Incidentes de Segurança: Em caso de incidente de segurança confirmado que possa acarretar risco ou dano relevante aos dados hospedados, a CONTRATADA comunicará a CONTRATANTE em até 48 (quarenta e oito) horas após a confirmação técnica, fornecendo as informações disponíveis para adoção das medidas cabíveis.`,
-    `6. Eliminação: Encerrado o contrato, os dados serão devolvidos e eliminados na forma da Cláusula 7ª do Contrato Principal.`,
+    `1. Papéis de Controlador e Operador: Para fins da Lei Geral de Proteção de Dados Pessoais (Lei nº 13.709/2018 — LGPD), a CONTRATANTE atua como Controladora dos dados pessoais e dos dados pessoais sensíveis de saúde de seus pacientes, médicos e colaboradores, cabendo-lhe as decisões referentes ao tratamento. A CONTRATADA atua estritamente como Operadora, realizando o tratamento em nome da CONTRATANTE e exclusivamente conforme as finalidades previstas neste contrato.`,
+    `2. Finalidade e Base Legal: O tratamento de dados pessoais realizado pela CONTRATADA limita-se à hospedagem, manutenção, operação técnica e suporte do software FRdoc 2.0. Compete exclusivamente à CONTRATANTE assegurar base legal adequada para a coleta, o registro e o compartilhamento dos dados inseridos na plataforma — incluindo tutela da saúde (art. 11, II, "f", da LGPD), cumprimento de obrigação legal ou consentimento quando aplicável — bem como fornecer as informações de transparência aos titulares.`,
+    `3. Medidas Técnicas de Segurança e Criptografia: A CONTRATADA adota controles técnicos e administrativos proporcionais à sensibilidade dos dados de saúde, incluindo isolamento computacional em ambiente dedicado (${v.INFRA_DESCRICAO.replace(/[()]/g, "").trim()}), com banco de dados exclusivo por clínica, criptografia em trânsito via HTTPS/TLS, segregação de credenciais e controle restrito de acesso administrativo, trilhas de auditoria e rotina automatizada de backups diários criptografados em armazenamento externo.`,
+    `4. Suboperadores: A CONTRATANTE autoriza a CONTRATADA a utilizar suboperadores estritamente necessários à entrega da infraestrutura em nuvem/datacenter, monitoramento técnico e armazenamento criptografado de backups, permanecendo a CONTRATADA responsável por exigir padrões equivalentes de segurança da informação, sigilo e conformidade com a LGPD.`,
+    `5. Direitos dos Titulares: Compete à CONTRATANTE, na condição de Controladora, receber, validar e responder às requisições dos titulares de dados previstas no art. 18 da LGPD (confirmação de existência, acesso, correção, anonimização, portabilidade ou eliminação). A CONTRATADA prestará apoio técnico razoável, dentro dos recursos da plataforma, para viabilizar o atendimento tempestivo das solicitações legítimas encaminhadas pela CONTRATANTE.`,
+    `6. Notificação de Incidentes de Segurança: Em caso de incidente de segurança confirmado que envolva dados hospedados na plataforma e possa acarretar risco ou dano relevante aos titulares, a CONTRATADA notificará a CONTRATANTE em até 48 (quarenta e oito) horas após a confirmação técnica, informando a natureza do ocorrido, o escopo identificado e as medidas de contenção e mitigação adotadas, para que a Controladora avalie as comunicações cabíveis à ANPD e aos titulares.`,
+    `7. Eliminação e Portabilidade ao Término: Encerrado o contrato por qualquer motivo, mediante quitação das obrigações vencidas, a CONTRATADA disponibilizará à CONTRATANTE a portabilidade e exportação dos dados cadastrais e registros em formato estruturado legível em até 15 (quinze) dias corridos. Decorridos 30 (trinta) dias da entrega dos dados ou do encerramento definitivo sem manifestação da CONTRATANTE, o banco de dados exclusivo e os respectivos backups serão eliminados de forma segura e irreversível, ressalvadas hipóteses de guarda obrigatória previstas em lei, conforme Cláusula 7ª do Contrato Principal.`,
   ].join("\n");
 
   const documentHash = computeSha256Hex(contentSnapshot);
