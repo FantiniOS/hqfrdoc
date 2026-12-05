@@ -252,26 +252,11 @@ export function OverviewClient() {
 
       {/* Gráfico + Vencimentos Próximos */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 lg:col-span-7">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-[#0F172A]">
-                Faturamento vs. Lucro (6 meses)
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                Histórico consolidado de caixa recebido, despesas e margem
-              </p>
-            </div>
-          </div>
-
-          {loading && !data ? (
-            <div className="flex h-[290px] items-center justify-center text-xs text-[#64748B]">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#059669]" />
-              Carregando série...
-            </div>
-          ) : (
-            <RevenueProfitChart data={data?.chartSeries ?? []} />
-          )}
+        <div className="flex flex-col rounded-xl border border-[#E2E8F0] bg-white p-5 lg:col-span-7">
+          <RevenueProfitChart
+            data={data?.chartSeries ?? []}
+            loading={loading && !data}
+          />
         </div>
 
         <div className="flex flex-col rounded-xl border border-[#E2E8F0] bg-white p-5 lg:col-span-5">
