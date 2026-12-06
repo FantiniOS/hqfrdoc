@@ -18,6 +18,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  Lock,
   Palette,
   Pencil,
   Plus,
@@ -39,8 +40,10 @@ import {
 } from "@/components/ClinicModal";
 import { ProvisionClinicModal } from "@/components/ProvisionClinicModal";
 import {
+  DeleteTenantModal,
   EditTenantModal,
   TenantStatusModal,
+  type DeleteTenantResult,
 } from "@/components/TenantActionsModals";
 import {
   buildTenantLookupMaps,
@@ -119,6 +122,10 @@ export function ClinicsClient() {
     useState<PlatformTenant | null>(null);
   const [editModalTenant, setEditModalTenant] =
     useState<PlatformTenant | null>(null);
+  const [deleteModalTenant, setDeleteModalTenant] =
+    useState<PlatformTenant | null>(null);
+  const [tenantDeleteFeedback, setTenantDeleteFeedback] =
+    useState<DeleteTenantResult | null>(null);
 
   const loadClinics = useCallback(async () => {
     setLoading(true);
@@ -283,6 +290,16 @@ export function ClinicsClient() {
       return next;
     });
     void loadTenants();
+  }
+
+  function handleTenantDeleted(result: DeleteTenantResult) {
+    const removedSlug = result.tenant.slug.trim().toLowerCase();
+    setTenants((prev) =>
+      prev.filter((item) => item.slug.trim().toLowerCase() !== removedSlug)
+    );
+    setTenantDeleteFeedback(result);
+    void loadTenants();
+    void loadClinics();
   }
 
   async function handleClinicProvisioned(
@@ -1131,226 +1148,312 @@ export function ClinicsClient() {
         /* ======================================================================
          * SUB-ABA 2: AMBIENTES NA PLATAFORMA (frdoc_master)
          * ==================================================================== */
-        <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
-          <div className="flex flex-col gap-3 border-b border-[#E2E8F0] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative w-full sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
-              <input
-                type="text"
-                value={tenantSearch}
-                onChange={(e) => setTenantSearch(e.target.value)}
-                placeholder="Filtrar por nome, slug, banco ou plano..."
-                className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pr-3 pl-8 text-xs text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
-              />
+        <div className="space-y-4">
+          {tenantDeleteFeedback && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs text-emerald-950">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[#0F172A]">
+                    Ambiente &ldquo;{tenantDeleteFeedback.tenant.nome}&rdquo; (
+                    <span className="font-mono font-mono-num">
+                      {tenantDeleteFeedback.tenant.slug}.frdoc.com.br
+                    </span>
+                    ) excluído permanentemente.
+                  </p>
+                  <p className="text-[#334155]">
+                    Banco removido na VPS:{" "}
+                    <code className="rounded bg-emerald-100/90 px-1.5 py-0.5 font-mono font-mono-num font-semibold text-emerald-900">
+                      {tenantDeleteFeedback.dbName}
+                    </code>
+                    . O Cadastro Comercial e os contratos no HQ permanecem
+                    preservados
+                    {tenantDeleteFeedback.hqUnlink?.synced &&
+                    (tenantDeleteFeedback.hqUnlink.unlinkedCount ?? 0) > 0
+                      ? " (vínculo técnico limpo automaticamente)."
+                      : "."}
+                  </p>
+                  {tenantDeleteFeedback.hqUnlink?.synced === false &&
+                    tenantDeleteFeedback.hqUnlink.warning && (
+                      <p className="text-[11px] font-medium text-amber-800">
+                        {tenantDeleteFeedback.hqUnlink.warning}
+                      </p>
+                    )}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar aviso de ambiente excluído"
+                onClick={() => setTenantDeleteFeedback(null)}
+                className="rounded-md p-1 text-[#64748B] transition hover:bg-emerald-100 hover:text-[#0F172A]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+            <div className="flex flex-col gap-3 border-b border-[#E2E8F0] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative w-full sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                <input
+                  type="text"
+                  value={tenantSearch}
+                  onChange={(e) => setTenantSearch(e.target.value)}
+                  placeholder="Filtrar por nome, slug, banco ou plano..."
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-white py-1.5 pr-3 pl-8 text-xs text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setProvisionSeedClinic(null);
+                  setProvisionOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Provisionar Novo Ambiente
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setProvisionSeedClinic(null);
-                setProvisionOpen(true);
-              }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Provisionar Novo Ambiente
-            </button>
-          </div>
-
-          <div className="overflow-x-auto xl:overflow-x-visible">
-            <table className="w-full min-w-[860px] border-collapse text-left text-xs xl:min-w-0">
-              <thead>
-                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
-                  <th className="px-3 py-2.5 whitespace-nowrap">Clínica / Subdomínio</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Banco Isolado</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Plano</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Cor</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
-                  <th className="px-3 py-2.5 whitespace-nowrap">Acessos</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8F0]">
-                {tenantsLoading && tenants.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-3 py-12 text-center text-xs text-[#64748B]"
-                    >
-                      <Loader2 className="mr-2 inline h-4 w-4 animate-spin text-[#059669]" />
-                      Consultando registros em frdoc_master...
-                    </td>
+            <div className="overflow-x-auto xl:overflow-x-visible">
+              <table className="w-full min-w-[860px] border-collapse text-left text-xs xl:min-w-0">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
+                    <th className="px-3 py-2.5 whitespace-nowrap">Clínica / Subdomínio</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Banco Isolado</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Plano</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Cor</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Status</th>
+                    <th className="px-2.5 py-2.5 whitespace-nowrap 2xl:px-3">Acessos</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">Ações</th>
                   </tr>
-                ) : filteredTenants.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-3 py-14 text-center">
-                      <Database className="mx-auto mb-2.5 h-7 w-7 text-slate-300" />
-                      <p className="text-xs font-semibold text-[#0F172A]">
-                        {platformBanner?.kind === "offline"
-                          ? "Plataforma offline no momento"
-                          : "Nenhum ambiente encontrado"}
-                      </p>
-                      <p className="mt-1 text-[11px] text-[#64748B]">
-                        {platformBanner?.kind === "offline"
-                          ? "Inicie o servidor da plataforma FRdoc e clique em Atualizar Ambientes."
-                          : "Provisione o primeiro ambiente isolado ou ajuste o filtro acima."}
-                      </p>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredTenants.map((tenant) => {
-                    const isDemo = tenant.slug === "demo";
-                    const isActive = tenant.status === "ativo";
-                    const painelUrl = `https://${tenant.slug}.frdoc.com.br`;
-                    const pwaUrl = `https://app-${tenant.slug}.frdoc.com.br`;
-                    const hexColor =
-                      normalizeHexColor(tenant.cor_primaria) ??
-                      DEFAULT_PRIMARY_COLOR;
-                    const linkedHqClinic =
-                      clinicsByTenantSlug.get(
-                        tenant.slug.trim().toLowerCase()
-                      ) ?? null;
-
-                    return (
-                      <tr
-                        key={tenant.id || tenant.slug}
-                        className="transition hover:bg-slate-50/70"
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0]">
+                  {tenantsLoading && tenants.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        className="px-3 py-12 text-center text-xs text-[#64748B]"
                       >
-                        {/* Nome & Subdomínio */}
-                        <td className="px-3 py-3 align-middle">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[13px] font-semibold leading-snug text-[#0F172A]">
-                              {tenant.nome}
-                            </span>
-                            {isDemo && (
-                              <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
-                                Clínica 0 — Demo
+                        <Loader2 className="mr-2 inline h-4 w-4 animate-spin text-[#059669]" />
+                        Consultando registros em frdoc_master...
+                      </td>
+                    </tr>
+                  ) : filteredTenants.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-14 text-center">
+                        <Database className="mx-auto mb-2.5 h-7 w-7 text-slate-300" />
+                        <p className="text-xs font-semibold text-[#0F172A]">
+                          {platformBanner?.kind === "offline"
+                            ? "Plataforma offline no momento"
+                            : "Nenhum ambiente encontrado"}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[#64748B]">
+                          {platformBanner?.kind === "offline"
+                            ? "Inicie o servidor da plataforma FRdoc e clique em Atualizar Ambientes."
+                            : "Provisione o primeiro ambiente isolado ou ajuste o filtro acima."}
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTenants.map((tenant) => {
+                      const isDemo = tenant.slug === "demo";
+                      const isActive = tenant.status === "ativo";
+                      const painelUrl = `https://${tenant.slug}.frdoc.com.br`;
+                      const pwaUrl = `https://app-${tenant.slug}.frdoc.com.br`;
+                      const hexColor =
+                        normalizeHexColor(tenant.cor_primaria) ??
+                        DEFAULT_PRIMARY_COLOR;
+                      const linkedHqClinic =
+                        clinicsByTenantSlug.get(
+                          tenant.slug.trim().toLowerCase()
+                        ) ?? null;
+
+                      return (
+                        <tr
+                          key={tenant.id || tenant.slug}
+                          className="transition hover:bg-slate-50/70"
+                        >
+                          {/* Nome & Subdomínio */}
+                          <td className="px-3 py-3 align-middle">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[13px] font-semibold leading-snug text-[#0F172A]">
+                                {tenant.nome}
                               </span>
-                            )}
-                            {linkedHqClinic && !isDemo && (
+                              {isDemo && (
+                                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                                  Clínica 0 — Demo
+                                </span>
+                              )}
+                              {linkedHqClinic && !isDemo && (
+                                <span
+                                  title={`Vinculado ao cadastro comercial: ${linkedHqClinic.name}`}
+                                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
+                                >
+                                  <Link2 className="h-2.5 w-2.5" />
+                                  HQ
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              title={`${tenant.slug}.frdoc.com.br`}
+                              className="mt-0.5 max-w-[165px] truncate font-mono text-[11px] text-[#64748B] 2xl:max-w-[210px]"
+                            >
+                              {tenant.slug}.frdoc.com.br
+                            </p>
+                          </td>
+
+                          {/* Banco */}
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <span
+                              title={tenant.db_name}
+                              className="inline-flex max-w-[148px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap text-[#0F172A] 2xl:max-w-[185px]"
+                            >
+                              <Database className="h-3 w-3 shrink-0 text-[#64748B]" />
+                              <span className="truncate">{tenant.db_name}</span>
+                            </span>
+                          </td>
+
+                          {/* Plano */}
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <span className="rounded-md border border-[#E2E8F0] bg-slate-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-[#0F172A] capitalize">
+                              {tenant.plano}
+                            </span>
+                          </td>
+
+                          {/* Cor Primária */}
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                               <span
-                                title={`Vinculado ao cadastro comercial: ${linkedHqClinic.name}`}
-                                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
-                              >
-                                <Link2 className="h-2.5 w-2.5" />
-                                HQ
+                                className="h-3.5 w-3.5 shrink-0 rounded border border-slate-300"
+                                style={{ backgroundColor: hexColor }}
+                              />
+                              <span className="font-mono text-[11px] font-medium text-[#0F172A]">
+                                {hexColor}
                               </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-[#64748B]">
-                            {tenant.slug}.frdoc.com.br
-                          </p>
-                        </td>
+                            </div>
+                          </td>
 
-                        {/* Banco */}
-                        <td className="px-3 py-3 align-middle">
-                          <span className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap text-[#0F172A]">
-                            <Database className="h-3 w-3 shrink-0 text-[#64748B]" />
-                            {tenant.db_name}
-                          </span>
-                        </td>
-
-                        {/* Plano */}
-                        <td className="px-3 py-3 align-middle">
-                          <span className="rounded-md border border-[#E2E8F0] bg-slate-100 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-[#0F172A] capitalize">
-                            {tenant.plano}
-                          </span>
-                        </td>
-
-                        {/* Cor Primária */}
-                        <td className="px-3 py-3 align-middle">
-                          <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                          {/* Status */}
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
                             <span
-                              className="h-3.5 w-3.5 shrink-0 rounded border border-slate-300"
-                              style={{ backgroundColor: hexColor }}
-                            />
-                            <span className="font-mono text-[11px] font-medium text-[#0F172A]">
-                              {hexColor}
+                              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                isActive
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border-rose-200 bg-rose-50 text-rose-700"
+                              }`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  isActive ? "bg-emerald-500" : "bg-rose-500"
+                                }`}
+                              />
+                              {isActive ? "Ativo" : "Suspenso"}
                             </span>
-                          </div>
-                        </td>
+                          </td>
 
-                        {/* Status */}
-                        <td className="px-3 py-3 align-middle">
-                          <span
-                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                              isActive
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border-rose-200 bg-rose-50 text-rose-700"
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                isActive ? "bg-emerald-500" : "bg-rose-500"
-                              }`}
-                            />
-                            {isActive ? "Ativo" : "Suspenso"}
-                          </span>
-                        </td>
+                          {/* Links Rápidos */}
+                          <td className="px-2.5 py-3 align-middle 2xl:px-3">
+                            <div className="flex items-center gap-1 whitespace-nowrap">
+                              <a
+                                href={painelUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
+                              >
+                                <span>Painel</span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                              <a
+                                href={pwaUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700"
+                              >
+                                <Smartphone className="h-2.5 w-2.5 text-sky-600" />
+                                <span>PWA</span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </a>
+                            </div>
+                          </td>
 
-                        {/* Links Rápidos */}
-                        <td className="px-3 py-3 align-middle">
-                          <div className="flex items-center gap-1 whitespace-nowrap">
-                            <a
-                              href={painelUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
-                            >
-                              <span>Painel</span>
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                            <a
-                              href={pwaUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#0F172A] transition hover:border-sky-300 hover:bg-sky-50/50 hover:text-sky-700"
-                            >
-                              <Smartphone className="h-2.5 w-2.5 text-sky-600" />
-                              <span>PWA</span>
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          </div>
-                        </td>
+                          {/* Ações */}
+                          <td className="px-3 py-3 text-right align-middle">
+                            <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setEditModalTenant(tenant)}
+                                title={`Editar identidade visual de ${tenant.nome}`}
+                                className="inline-flex h-[30px] items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium whitespace-nowrap text-[#0F172A] transition hover:bg-slate-50"
+                              >
+                                <Palette className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                                Identidade
+                              </button>
 
-                        {/* Ações */}
-                        <td className="px-3 py-3 text-right align-middle">
-                          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => setEditModalTenant(tenant)}
-                              title={`Editar identidade visual de ${tenant.nome}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-[#0F172A] transition hover:bg-slate-50"
-                            >
-                              <Palette className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
-                              Identidade
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => setStatusModalTenant(tenant)}
+                                title={
+                                  isActive
+                                    ? `Suspender ambiente ${tenant.nome}`
+                                    : `Reativar ambiente ${tenant.nome}`
+                                }
+                                className={`inline-flex h-[30px] items-center gap-1 rounded-md border px-2.5 text-xs font-semibold whitespace-nowrap transition ${
+                                  isActive
+                                    ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                    : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                }`}
+                              >
+                                <Power className="h-3.5 w-3.5 shrink-0" />
+                                {isActive ? "Suspender" : "Reativar"}
+                              </button>
 
-                            <button
-                              type="button"
-                              onClick={() => setStatusModalTenant(tenant)}
-                              title={
-                                isActive
-                                  ? `Suspender ambiente ${tenant.nome}`
-                                  : `Reativar ambiente ${tenant.nome}`
-                              }
-                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
-                                isActive
-                                  ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                                  : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                              }`}
-                            >
-                              <Power className="h-3.5 w-3.5 shrink-0" />
-                              {isActive ? "Suspender" : "Reativar"}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                              {isDemo ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  title="Ambiente Demo protegido contra exclusão"
+                                  aria-label="Ambiente Demo protegido contra exclusão"
+                                  className="inline-flex h-[30px] w-[30px] shrink-0 cursor-not-allowed items-center justify-center rounded-md border border-[#E2E8F0] bg-slate-50 text-slate-400 opacity-60"
+                                >
+                                  <Lock className="h-3.5 w-3.5" />
+                                </button>
+                              ) : isActive ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  title="Suspenda o ambiente antes de excluir"
+                                  aria-label={`Suspenda o ambiente ${tenant.nome} antes de excluir`}
+                                  className="inline-flex h-[30px] w-[30px] shrink-0 cursor-not-allowed items-center justify-center rounded-md border border-[#E2E8F0] bg-white text-slate-400 opacity-40"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTenantDeleteFeedback(null);
+                                    setDeleteModalTenant(tenant);
+                                  }}
+                                  title="Excluir ambiente e banco na VPS"
+                                  aria-label={`Excluir ambiente ${tenant.nome} e banco na VPS`}
+                                  className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -1398,6 +1501,13 @@ export function ClinicsClient() {
         tenant={editModalTenant}
         onClose={() => setEditModalTenant(null)}
         onUpdated={handleTenantUpsert}
+      />
+
+      <DeleteTenantModal
+        open={Boolean(deleteModalTenant)}
+        tenant={deleteModalTenant}
+        onClose={() => setDeleteModalTenant(null)}
+        onDeleted={handleTenantDeleted}
       />
     </div>
   );

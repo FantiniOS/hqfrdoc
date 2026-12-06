@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdminApiSession } from "@/lib/auth-server";
 import { HEX_COLOR_REGEX, normalizeHexColor } from "@/lib/color";
@@ -8,10 +9,13 @@ import {
   validateLogoValue,
 } from "@/lib/logo";
 import {
+  deletePlatformTenant,
   platformErrorResponse,
   updatePlatformTenant,
+  type HqUnlinkClinicStatus,
   type UpdateTenantPayload,
 } from "@/lib/platform-api";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -175,5 +179,184 @@ export async function PATCH(
     );
   } catch (err) {
     return platformErrorResponse(err, "api/plataforma/tenants/[slug] PATCH");
+  }
+}
+
+const deleteSchema = z
+  .object({
+    confirmSlug: z
+      .string()
+      .trim()
+      .min(1, "Informe o slug de confirmação para excluir o ambiente."),
+  })
+  .strict();
+
+function extractDeletedTenantId(
+  result: Record<string, unknown>
+): string | null {
+  const candidates = [
+    (result.tenant as { id?: unknown } | undefined)?.id,
+    (result.deleted as { id?: unknown } | undefined)?.id,
+    result.tenantId,
+    result.id,
+  ];
+  for (const item of candidates) {
+    if (typeof item === "string" && item.trim()) {
+      return item.trim();
+    }
+  }
+  return null;
+}
+
+function extractDeletedDbName(result: Record<string, unknown>): string | null {
+  const candidates = [
+    result.db_name,
+    result.banco_removido,
+    result.database,
+    (result.tenant as { db_name?: unknown } | undefined)?.db_name,
+    (result.deleted as { db_name?: unknown } | undefined)?.db_name,
+  ];
+  for (const item of candidates) {
+    if (typeof item === "string" && item.trim()) {
+      return item.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * DELETE /api/plataforma/tenants/[slug]
+ * BFF protegido (sessão ADMIN do HQ): bloqueia `demo`, encaminha `{ confirmSlug }`
+ * para `DELETE /api/internal/tenants/[slug]` na VPS e limpa apenas o vínculo técnico
+ * de ambiente provisionado no cadastro comercial local do HQ (sem apagar a clínica,
+ * contratos, propostas ou histórico financeiro).
+ */
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ slug: string }> }
+) {
+  const { errorResponse } = await requireAdminApiSession();
+  if (errorResponse) return errorResponse;
+
+  const { slug: rawSlug } = await params;
+  const slug = (rawSlug ?? "").trim().toLowerCase();
+  if (!SLUG_PARAM_REGEX.test(slug)) {
+    return NextResponse.json(
+      { error: "Slug de clínica inválido.", code: "INVALID_SLUG" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  if (slug === "demo") {
+    return NextResponse.json(
+      {
+        error: "O ambiente Demo (Clínica 0) é protegido contra exclusão.",
+        code: "DEMO_PROTECTED",
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = deleteSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        error:
+          parsed.error.issues[0]?.message ??
+          "Confirmação de exclusão inválida.",
+        code: "INVALID_PAYLOAD",
+      },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  if (parsed.data.confirmSlug !== slug) {
+    return NextResponse.json(
+      {
+        error: `O slug de confirmação deve ser idêntico a "${slug}".`,
+        code: "CONFIRM_SLUG_MISMATCH",
+      },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  try {
+    const result = await deletePlatformTenant(slug, {
+      confirmSlug: parsed.data.confirmSlug,
+    });
+
+    const record = result as Record<string, unknown>;
+    const deletedTenantId = extractDeletedTenantId(record);
+    const deletedDbName = extractDeletedDbName(record);
+
+    // Limpa SOMENTE o vínculo técnico de ambiente provisionado na tabela Clinic do HQ,
+    // mantendo 100% intactos o cadastro comercial, subdomínio comercial, contratos,
+    // propostas e histórico financeiro.
+    let hqUnlink: HqUnlinkClinicStatus;
+    try {
+      const domainFull = `${slug}.frdoc.com.br`;
+      const orConditions: Prisma.ClinicWhereInput[] = [
+        { platformSlug: { equals: slug, mode: "insensitive" } },
+        {
+          AND: [
+            { subdomain: { equals: domainFull, mode: "insensitive" } },
+            {
+              OR: [
+                { provisionedAt: { not: null } },
+                { platformTenantId: { not: null } },
+                { platformSlug: { not: null } },
+                { platformDbName: { not: null } },
+                { platformUrl: { not: null } },
+              ],
+            },
+          ],
+        },
+      ];
+      if (deletedTenantId) {
+        orConditions.push({ platformTenantId: deletedTenantId });
+      }
+
+      const unlinkResult = await prisma.clinic.updateMany({
+        where: { OR: orConditions },
+        data: {
+          platformTenantId: null,
+          platformSlug: null,
+          platformDbName: null,
+          platformUrl: null,
+          provisionedAt: null,
+        },
+      });
+
+      hqUnlink = {
+        synced: true,
+        unlinkedCount: unlinkResult.count,
+      };
+    } catch (unlinkErr) {
+      console.error(
+        "[api/plataforma/tenants/[slug] DELETE] Ambiente excluído na VPS, mas falhou ao limpar vínculo técnico no HQ:",
+        unlinkErr instanceof Error ? unlinkErr.name : "Error"
+      );
+      hqUnlink = {
+        synced: false,
+        warning:
+          "O ambiente e o banco foram removidos na VPS, mas não foi possível limpar automaticamente a referência técnica no cadastro comercial do HQ.",
+      };
+    }
+
+    revalidatePath("/clinicas");
+
+    return NextResponse.json(
+      {
+        ...result,
+        sucesso: true,
+        slug,
+        ...(deletedDbName ? { db_name: deletedDbName } : {}),
+        hqUnlink,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    return platformErrorResponse(err, "api/plataforma/tenants/[slug] DELETE");
   }
 }

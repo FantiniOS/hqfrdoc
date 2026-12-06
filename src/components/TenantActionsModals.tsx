@@ -4,10 +4,13 @@ import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Database,
+  Download,
   Loader2,
   Palette,
   Power,
   ShieldAlert,
+  Trash2,
   X,
 } from "lucide-react";
 import { ClinicLogoUpload } from "@/components/ClinicLogoUpload";
@@ -20,6 +23,8 @@ import {
 } from "@/lib/color";
 import { validateLogoValue } from "@/lib/logo";
 import type {
+  DeleteTenantPayload,
+  HqUnlinkClinicStatus,
   PlatformTenant,
   PlatformTenantStatus,
   UpdateTenantPayload,
@@ -33,7 +38,13 @@ interface ModalApiError {
   message: string;
 }
 
-function PlatformModalErrorBanner({ error }: { error: ModalApiError | null }) {
+function PlatformModalErrorBanner({
+  error,
+  fallbackTitle = "Falha ao atualizar ambiente na VPS",
+}: {
+  error: ModalApiError | null;
+  fallbackTitle?: string;
+}) {
   if (!error) return null;
 
   const displayStatus = error.upstreamStatus ?? error.status;
@@ -78,7 +89,7 @@ function PlatformModalErrorBanner({ error }: { error: ModalApiError | null }) {
           <p className="font-semibold">
             {error.status === 503
               ? "Plataforma offline ou não configurada"
-              : "Falha ao atualizar ambiente na VPS"}
+              : fallbackTitle}
           </p>
           {statusTag && (
             <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono font-mono-num text-[10px] font-semibold text-amber-900">
@@ -677,6 +688,434 @@ export function EditTenantModal({
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Salvar Identidade
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 3. MODAL DE EXCLUSÃO DEFINITIVA COM BACKUP FINAL OPCIONAL
+ * ========================================================================== */
+export interface DeleteTenantResult {
+  tenant: PlatformTenant;
+  dbName: string;
+  hqUnlink?: HqUnlinkClinicStatus;
+}
+
+function extractBackupFilename(
+  contentDisposition: string | null,
+  slug: string
+): string {
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const fallback = `backup-${slug}-${dateStamp}.json.gz`;
+  if (!contentDisposition) return fallback;
+
+  const utf8Match = contentDisposition.match(
+    /filename\*\s*=\s*UTF-8''([^;\s]+)/i
+  );
+  if (utf8Match?.[1]) {
+    try {
+      const decoded = decodeURIComponent(utf8Match[1])
+        .replace(/[/\\]/g, "_")
+        .trim();
+      if (decoded) return decoded;
+    } catch {
+      // Fallback para atributo filename simples
+    }
+  }
+
+  const quotedMatch = contentDisposition.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quotedMatch?.[1]) {
+    const clean = quotedMatch[1].replace(/[/\\]/g, "_").trim();
+    if (clean) return clean;
+  }
+
+  const plainMatch = contentDisposition.match(/filename\s*=\s*([^;\s]+)/i);
+  if (plainMatch?.[1]) {
+    const clean = plainMatch[1].replace(/["/\\]/g, "").trim();
+    if (clean) return clean;
+  }
+
+  return fallback;
+}
+
+export function DeleteTenantModal({
+  open,
+  tenant,
+  onClose,
+  onDeleted,
+}: {
+  open: boolean;
+  tenant: PlatformTenant | null;
+  onClose: () => void;
+  onDeleted: (result: DeleteTenantResult) => void;
+}) {
+  const [confirmSlugInput, setConfirmSlugInput] = useState("");
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [backupDownloaded, setBackupDownloaded] = useState(false);
+  const [backupFilename, setBackupFilename] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<ModalApiError | null>(null);
+
+  const isBusy = downloadingBackup || deleting;
+
+  useEffect(() => {
+    if (!open) return;
+    setConfirmSlugInput("");
+    setDownloadingBackup(false);
+    setBackupDownloaded(false);
+    setBackupFilename(null);
+    setBackupError(null);
+    setDeleting(false);
+    setDeleteError(null);
+  }, [open, tenant]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !isBusy) {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, isBusy, onClose]);
+
+  if (
+    !open ||
+    !tenant ||
+    tenant.slug === "demo" ||
+    tenant.status !== "suspenso"
+  ) {
+    return null;
+  }
+
+  const slugMatches = confirmSlugInput === tenant.slug;
+
+  async function handleDownloadBackup() {
+    if (!tenant || isBusy) return;
+    setDownloadingBackup(true);
+    setBackupError(null);
+
+    try {
+      const res = await fetch(
+        `/api/plataforma/tenants/${encodeURIComponent(tenant.slug)}/backup`,
+        {
+          method: "GET",
+          cache: "no-store",
+        }
+      );
+
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => null)) as Record<
+          string,
+          unknown
+        > | null;
+        const msg =
+          errData && typeof errData.error === "string" && errData.error.trim()
+            ? errData.error
+            : `Não foi possível gerar o backup final (HTTP ${res.status}).`;
+        setBackupError(msg);
+        return;
+      }
+
+      const blob = await res.blob();
+      const filename = extractBackupFilename(
+        res.headers.get("content-disposition"),
+        tenant.slug
+      );
+
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+
+      setBackupDownloaded(true);
+      setBackupFilename(filename);
+    } catch {
+      setBackupError(
+        "Falha de comunicação ao baixar o backup final. Verifique a conexão com a VPS e tente novamente."
+      );
+    } finally {
+      setDownloadingBackup(false);
+    }
+  }
+
+  async function handleDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tenant || !slugMatches || isBusy) return;
+
+    setDeleting(true);
+    setDeleteError(null);
+
+    let res: Response;
+    let data: Record<string, unknown> = {};
+    try {
+      res = await fetch(
+        `/api/plataforma/tenants/${encodeURIComponent(tenant.slug)}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            confirmSlug: confirmSlugInput,
+          } satisfies DeleteTenantPayload),
+        }
+      );
+      const parsedJson = await res.json().catch(() => null);
+      if (parsedJson && typeof parsedJson === "object") {
+        data = parsedJson as Record<string, unknown>;
+      }
+    } catch {
+      setDeleteError({
+        status: 503,
+        upstreamStatus: null,
+        code: "PLATFORM_OFFLINE",
+        message:
+          "Não foi possível conectar ao servidor do HQ/plataforma. Tente novamente em instantes.",
+      });
+      setDeleting(false);
+      return;
+    }
+
+    setDeleting(false);
+
+    const upstreamStatus =
+      typeof data.upstreamStatus === "number" ? data.upstreamStatus : null;
+
+    if (res.ok && data.sucesso === true) {
+      const returnedDbName =
+        (typeof data.db_name === "string" && data.db_name.trim()) ||
+        (typeof data.banco_removido === "string" &&
+          data.banco_removido.trim()) ||
+        tenant.db_name;
+      const hqUnlink =
+        data.hqUnlink && typeof data.hqUnlink === "object"
+          ? (data.hqUnlink as HqUnlinkClinicStatus)
+          : undefined;
+
+      onDeleted({
+        tenant,
+        dbName: returnedDbName,
+        hqUnlink,
+      });
+      onClose();
+      return;
+    }
+
+    setDeleteError({
+      status: res.status,
+      upstreamStatus,
+      code:
+        typeof data.code === "string"
+          ? data.code
+          : res.ok
+            ? "PLATFORM_INVALID_RESPONSE"
+            : "PLATFORM_ERROR",
+      message:
+        typeof data.error === "string" && data.error.trim()
+          ? data.error
+          : `Não foi possível excluir este ambiente na VPS (HTTP ${upstreamStatus ?? res.status}).`,
+    });
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-tenant-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isBusy) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/45 p-4 backdrop-blur-xs"
+    >
+      <div className="my-6 w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl">
+        {/* Cabeçalho de Alerta */}
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 ring-1 ring-rose-200">
+              <AlertTriangle className="h-4 w-4" />
+            </div>
+            <div>
+              <h2
+                id="delete-tenant-modal-title"
+                className="text-base font-semibold text-slate-900"
+              >
+                Excluir Ambiente da Plataforma
+              </h2>
+              <p className="text-xs text-rose-600">
+                Operação irreversível na VPS
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isBusy}
+            aria-label="Fechar modal"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleDelete} className="space-y-4 p-6">
+          {/* Card Resumo do Ambiente */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <p className="text-[11px] font-medium text-slate-500">
+                  Clínica
+                </p>
+                <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                  {tenant.nome}
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-slate-500">
+                  Subdomínio
+                </p>
+                <p className="mt-0.5 truncate font-mono font-mono-num text-xs font-medium text-slate-800">
+                  {tenant.slug}.frdoc.com.br
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-slate-500">
+                  Banco Isolado
+                </p>
+                <p className="mt-0.5 inline-flex max-w-full items-center gap-1 font-mono font-mono-num text-xs font-semibold text-slate-900">
+                  <Database className="h-3 w-3 shrink-0 text-slate-500" />
+                  <span className="truncate">{tenant.db_name}</span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Aviso Objetivo */}
+          <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs leading-relaxed text-rose-900">
+            <p className="font-semibold">
+              Exclusão permanente do banco isolado na VPS
+            </p>
+            <p className="mt-1 text-rose-800">
+              Esta ação apaga permanentemente o banco isolado{" "}
+              <code className="rounded bg-rose-100 px-1 py-0.5 font-mono font-semibold text-rose-900">
+                {tenant.db_name}
+              </code>{" "}
+              e remove o ambiente da VPS para liberar espaço. A operação é{" "}
+              <strong>irreversível</strong>. O{" "}
+              <strong>Cadastro Comercial e os contratos no HQ permanecem preservados</strong>.
+            </p>
+          </div>
+
+          {/* Bloco de Backup Final (ANTES do campo de confirmação) */}
+          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-xs">
+            <p className="leading-relaxed text-amber-950">
+              Recomendado para clínicas reais: baixe uma cópia compactada
+              completa do banco antes de excluir (opcional para ambientes de
+              teste).
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleDownloadBackup()}
+                disabled={isBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 shadow-2xs transition hover:border-amber-400 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {downloadingBackup ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
+                    <span>Gerando backup...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5 text-amber-700" />
+                    <span>Baixar Backup Final</span>
+                  </>
+                )}
+              </button>
+
+              {backupDownloaded && !downloadingBackup && (
+                <span
+                  title={backupFilename ?? undefined}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  Backup final baixado
+                </span>
+              )}
+            </div>
+
+            {backupError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-800">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <p className="min-w-0">{backupError}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Confirmação Final Obrigatória */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="delete-tenant-confirm-slug"
+              className="block text-xs font-medium text-slate-700"
+            >
+              Digite{" "}
+              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-slate-900">
+                {tenant.slug}
+              </code>{" "}
+              para confirmar a exclusão permanente
+            </label>
+            <input
+              id="delete-tenant-confirm-slug"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={isBusy}
+              value={confirmSlugInput}
+              onChange={(e) => setConfirmSlugInput(e.target.value)}
+              placeholder={tenant.slug}
+              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none transition focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 disabled:bg-slate-50 disabled:opacity-60"
+            />
+          </div>
+
+          <PlatformModalErrorBanner
+            error={deleteError}
+            fallbackTitle="Falha ao excluir ambiente na VPS"
+          />
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isBusy}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={!slugMatches || isBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {deleting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+              {deleting ? "Excluindo..." : "Excluir Permanentemente"}
             </button>
           </div>
         </form>
