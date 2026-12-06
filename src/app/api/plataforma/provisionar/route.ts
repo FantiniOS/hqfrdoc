@@ -20,6 +20,11 @@ import {
   type HqProvisionSyncStatus,
   type ProvisionClinicPayload,
 } from "@/lib/platform-api";
+import {
+  getPlatformPlanDefaultLimit,
+  normalizeOfficialPlatformPlan,
+  PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND,
+} from "@/lib/platform-plans";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +39,20 @@ const preprocessOptionalHexColor = (val: unknown): unknown => {
   return trimmed.startsWith("#")
     ? trimmed.toUpperCase()
     : `#${trimmed.toUpperCase()}`;
+};
+
+const preprocessOptionalMaxActiveDoctors = (val: unknown): unknown => {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (/^\d+$/.test(trimmed)) {
+      return Number.parseInt(trimmed, 10);
+    }
+    return trimmed;
+  }
+  return val;
 };
 
 const provisionSchema = z.object({
@@ -56,7 +75,24 @@ const provisionSchema = z.object({
       message: "Este slug é reservado pela plataforma.",
     }),
   nome: z.string().trim().min(2, "Informe o nome da clínica.").max(150),
+  plan: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(50).optional()),
   plano: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(50).optional()),
+  maxActiveDoctors: z.preprocess(
+    preprocessOptionalMaxActiveDoctors,
+    z
+      .number({
+        invalid_type_error:
+          "O limite de médicos ativos deve ser um número inteiro positivo.",
+      })
+      .int("O limite de médicos ativos deve ser um número inteiro positivo.")
+      .min(1, "O limite de médicos ativos deve ser no mínimo 1.")
+      .max(
+        PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND,
+        `O limite de médicos ativos deve ser no máximo ${PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND}.`
+      )
+      .nullable()
+      .optional()
+  ),
   cor_primaria: z.preprocess(
     preprocessOptionalHexColor,
     z
@@ -220,10 +256,38 @@ export async function POST(request: Request) {
   }
 
   try {
+    const rawPlan = platformPayload.plan ?? platformPayload.plano;
+    const resolvedPlan = rawPlan
+      ? (normalizeOfficialPlatformPlan(rawPlan) ?? rawPlan)
+      : undefined;
+    const resolvedMaxActiveDoctors =
+      platformPayload.maxActiveDoctors !== undefined
+        ? platformPayload.maxActiveDoctors
+        : resolvedPlan
+          ? getPlatformPlanDefaultLimit(resolvedPlan)
+          : undefined;
+
+    const upstreamPayload: ProvisionClinicPayload = {
+      slug: platformPayload.slug,
+      nome: platformPayload.nome,
+      ...(resolvedPlan ? { plan: resolvedPlan, plano: resolvedPlan } : {}),
+      ...(resolvedMaxActiveDoctors !== undefined
+        ? { maxActiveDoctors: resolvedMaxActiveDoctors }
+        : {}),
+      ...(platformPayload.cor_primaria
+        ? { cor_primaria: platformPayload.cor_primaria }
+        : {}),
+      ...(platformPayload.logo_url
+        ? { logo_url: platformPayload.logo_url }
+        : {}),
+      ...(platformPayload.whatsapp
+        ? { whatsapp: platformPayload.whatsapp }
+        : {}),
+      diretoria: platformPayload.diretoria,
+    };
+
     // Envia exatamente o contrato esperado pela VPS (sem vazar clinicId interno do HQ)
-    const result = await provisionPlatformClinic(
-      platformPayload as ProvisionClinicPayload
-    );
+    const result = await provisionPlatformClinic(upstreamPayload);
 
     let linkedClinic: HqLinkedClinicSummary | null = null;
     let hqSync: HqProvisionSyncStatus | undefined;

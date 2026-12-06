@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   Smartphone,
   Sparkles,
+  Users,
   X,
 } from "lucide-react";
 import type { ClinicRecord } from "@/components/ClinicModal";
@@ -51,6 +52,14 @@ import type {
   HqProvisionClinicResponse,
   PlatformTenant,
 } from "@/lib/platform-api";
+import {
+  CUSTOM_MAX_DOCTORS_HELPER_TEXT,
+  DEFAULT_PLATFORM_PLAN,
+  formatDoctorsLimitLabel,
+  getPlatformPlanOption,
+  PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND,
+  resolveMaxActiveDoctorsForSubmit,
+} from "@/lib/platform-plans";
 import { CLINIC_STATUS_META, getClinicPlanMeta } from "@/lib/pricing";
 
 export {
@@ -121,7 +130,8 @@ export function ProvisionClinicModal({
 
   const [nome, setNome] = useState("");
   const [slug, setSlug] = useState("");
-  const [plano, setPlano] = useState("profissional");
+  const [plano, setPlano] = useState<string>(DEFAULT_PLATFORM_PLAN);
+  const [customMaxDoctors, setCustomMaxDoctors] = useState("");
   const [corPrimaria, setCorPrimaria] = useState(DEFAULT_PRIMARY_COLOR);
   const [pickerColor, setPickerColor] = useState(() =>
     toColorPickerValue(DEFAULT_PRIMARY_COLOR)
@@ -144,7 +154,8 @@ export function ProvisionClinicModal({
   const resetFormFields = useCallback((resetLogo = true) => {
     setNome("");
     setSlug("");
-    setPlano("profissional");
+    setPlano(DEFAULT_PLATFORM_PLAN);
+    setCustomMaxDoctors("");
     setCorPrimaria(DEFAULT_PRIMARY_COLOR);
     setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
     setWhatsapp("");
@@ -162,7 +173,8 @@ export function ProvisionClinicModal({
       target.name?.trim() || target.legalName?.trim() || "";
     setNome(displayName);
     setSlug(suggestSlugFromClinic(target));
-    setPlano(mapPlanTierToPlatformPlan(target.planTier));
+    setPlano(mapPlanTierToPlatformPlan(target.planTier, target.activeDoctors));
+    setCustomMaxDoctors("");
     setCorPrimaria(DEFAULT_PRIMARY_COLOR);
     setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
     setWhatsapp(target.whatsapp?.trim() ?? "");
@@ -328,11 +340,22 @@ export function ProvisionClinicModal({
   const hasAnyManualContent = Boolean(
     nome.trim() ||
       slug.trim() ||
+      customMaxDoctors.trim() ||
       whatsapp.trim() ||
       diretoriaNome.trim() ||
       diretoriaEmail.trim() ||
       diretoriaSenha.trim() ||
       logoUrl.trim()
+  );
+
+  const selectedPlanOption = useMemo(
+    () => getPlatformPlanOption(plano),
+    [plano]
+  );
+
+  const resolvedLimitPreview = useMemo(
+    () => resolveMaxActiveDoctorsForSubmit(plano, customMaxDoctors),
+    [plano, customMaxDoctors]
   );
 
   function handleSelectClinic(picked: ClinicRecord) {
@@ -488,6 +511,15 @@ export function ProvisionClinicModal({
       return;
     }
 
+    const maxDoctorsResolution = resolveMaxActiveDoctorsForSubmit(
+      plano,
+      customMaxDoctors
+    );
+    if (!maxDoctorsResolution.ok) {
+      setValidationError(maxDoctorsResolution.error);
+      return;
+    }
+
     const cleanLogoUrl = logoUrl.trim();
     if (cleanLogoUrl) {
       const logoErr = validateLogoValue(cleanLogoUrl);
@@ -503,7 +535,9 @@ export function ProvisionClinicModal({
         : {}),
       slug: finalSlug,
       nome: nome.trim(),
+      plan: plano,
       plano,
+      maxActiveDoctors: maxDoctorsResolution.value,
       cor_primaria: normalizedColor,
       whatsapp: whatsapp.trim() || undefined,
       logo_url: cleanLogoUrl || undefined,
@@ -1364,21 +1398,108 @@ export function ProvisionClinicModal({
                   )}
                 </div>
 
-                <div className="min-w-0">
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Plano na Plataforma
-                  </label>
-                  <select
-                    value={plano}
-                    onChange={(e) => setPlano(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-                  >
-                    {PLATFORM_PLAN_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label} ({opt.value})
-                      </option>
-                    ))}
-                  </select>
+                {/* Bloco Plano & Limite de Médicos Ativos */}
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                      <Users className="h-3.5 w-3.5 text-emerald-600" />
+                      Plano &amp; Limite de Médicos Ativos
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                        customMaxDoctors.trim()
+                          ? resolvedLimitPreview.ok
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-rose-200 bg-rose-50 text-rose-700"
+                          : "border-slate-200 bg-white text-slate-600"
+                      }`}
+                    >
+                      {customMaxDoctors.trim()
+                        ? resolvedLimitPreview.ok &&
+                          resolvedLimitPreview.value !== null
+                          ? `Teto personalizado: ${formatDoctorsLimitLabel(resolvedLimitPreview.value, { withPrefix: false })}`
+                          : "Limite inválido (mín. 1)"
+                        : `Teto padrão: ${selectedPlanOption?.defaultLimitLabel ?? "Livre / Sob consulta"}`}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="provision-tenant-plan"
+                        className="mb-1 block text-xs font-medium text-slate-700"
+                      >
+                        Plano na Plataforma
+                      </label>
+                      <select
+                        id="provision-tenant-plan"
+                        value={plano}
+                        onChange={(e) => {
+                          setPlano(e.target.value);
+                          setValidationError(null);
+                        }}
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                      >
+                        {PLATFORM_PLAN_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label} — {opt.optionHint}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="provision-tenant-max-doctors"
+                          className="text-xs font-medium text-slate-700"
+                        >
+                          Limite personalizado de médicos ativos{" "}
+                          <span className="font-normal text-slate-400">
+                            (opcional)
+                          </span>
+                        </label>
+                        {customMaxDoctors.trim() !== "" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomMaxDoctors("");
+                              setValidationError(null);
+                            }}
+                            className="shrink-0 text-[11px] font-medium text-emerald-700 transition hover:text-emerald-800 hover:underline"
+                          >
+                            Usar padrão do plano
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="provision-tenant-max-doctors"
+                        type="number"
+                        min={1}
+                        max={PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND}
+                        step={1}
+                        inputMode="numeric"
+                        value={customMaxDoctors}
+                        onChange={(e) => {
+                          setCustomMaxDoctors(
+                            e.target.value.replace(/[^\d]/g, "")
+                          );
+                          setValidationError(null);
+                        }}
+                        placeholder={
+                          selectedPlanOption?.defaultMaxActiveDoctors !== null &&
+                          selectedPlanOption?.defaultMaxActiveDoctors !== undefined
+                            ? `Padrão do plano: ${selectedPlanOption.defaultMaxActiveDoctors}`
+                            : selectedPlanOption?.defaultLimitLabel ??
+                              "Livre / Sob consulta"
+                        }
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                      />
+                      <p className="mt-1.5 text-[11px] leading-snug text-slate-500">
+                        {CUSTOM_MAX_DOCTORS_HELPER_TEXT}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="min-w-0">
@@ -1412,7 +1533,7 @@ export function ProvisionClinicModal({
                   </div>
                 </div>
 
-                <div className="sm:col-span-2">
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-medium text-slate-700">
                     WhatsApp (opcional)
                   </label>
@@ -1421,7 +1542,7 @@ export function ProvisionClinicModal({
                     value={whatsapp}
                     onChange={(e) => setWhatsapp(e.target.value)}
                     placeholder="(31) 99999-9999"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                   />
                 </div>
 

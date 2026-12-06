@@ -11,10 +11,10 @@ import {
   Power,
   ShieldAlert,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { ClinicLogoUpload } from "@/components/ClinicLogoUpload";
-import { PLATFORM_PLAN_OPTIONS } from "@/components/ProvisionClinicModal";
 import {
   DEFAULT_PRIMARY_COLOR,
   formatHexColorInput,
@@ -30,6 +30,18 @@ import type {
   UpdateTenantPayload,
   UpdateTenantResponse,
 } from "@/lib/platform-api";
+import {
+  CUSTOM_MAX_DOCTORS_HELPER_TEXT,
+  DEFAULT_PLATFORM_PLAN,
+  formatDoctorsLimitLabel,
+  formatPlatformPlanLabel,
+  getInitialCustomMaxDoctorsInput,
+  getPlatformPlanOption,
+  PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND,
+  PLATFORM_PLAN_OPTIONS,
+  resolveMaxActiveDoctorsForSubmit,
+  resolvePlatformPlanSelectValue,
+} from "@/lib/platform-plans";
 
 interface ModalApiError {
   status: number;
@@ -346,7 +358,8 @@ export function EditTenantModal({
   onUpdated: (updated: PlatformTenant) => void;
 }) {
   const [nome, setNome] = useState("");
-  const [plano, setPlano] = useState("profissional");
+  const [plano, setPlano] = useState<string>(DEFAULT_PLATFORM_PLAN);
+  const [customMaxDoctors, setCustomMaxDoctors] = useState("");
   const [corPrimaria, setCorPrimaria] = useState(DEFAULT_PRIMARY_COLOR);
   const [pickerColor, setPickerColor] = useState(() =>
     toColorPickerValue(DEFAULT_PRIMARY_COLOR)
@@ -363,8 +376,18 @@ export function EditTenantModal({
     if (!open || !tenant) return;
     const initialColor =
       normalizeHexColor(tenant.cor_primaria) ?? DEFAULT_PRIMARY_COLOR;
+    const initialPlan = resolvePlatformPlanSelectValue(
+      tenant.plan ?? tenant.plano,
+      DEFAULT_PLATFORM_PLAN
+    );
     setNome(tenant.nome ?? "");
-    setPlano(tenant.plano || "profissional");
+    setPlano(initialPlan);
+    setCustomMaxDoctors(
+      getInitialCustomMaxDoctorsInput(
+        initialPlan,
+        tenant.maxActiveDoctors ?? tenant.max_active_doctors
+      )
+    );
     setCorPrimaria(initialColor);
     setPickerColor(toColorPickerValue(initialColor));
     setWhatsapp(tenant.whatsapp ?? "");
@@ -377,8 +400,13 @@ export function EditTenantModal({
 
   if (!open || !tenant) return null;
 
+  const selectedPlanOption = getPlatformPlanOption(plano);
   const hasCustomPlan = !PLATFORM_PLAN_OPTIONS.some(
     (opt) => opt.value === plano
+  );
+  const resolvedLimitPreview = resolveMaxActiveDoctorsForSubmit(
+    plano,
+    customMaxDoctors
   );
 
   function handleColorPickerChange(rawValue: string) {
@@ -431,6 +459,15 @@ export function EditTenantModal({
     setCorPrimaria(normalizedColor);
     setPickerColor(normalizedColor.toLowerCase());
 
+    const maxDoctorsResolution = resolveMaxActiveDoctorsForSubmit(
+      plano,
+      customMaxDoctors
+    );
+    if (!maxDoctorsResolution.ok) {
+      setValidationError(maxDoctorsResolution.error);
+      return;
+    }
+
     const cleanLogoUrl = logoUrl.trim();
     const initialLogoUrl = (tenant.logo_url ?? "").trim();
     const logoChanged = cleanLogoUrl !== initialLogoUrl;
@@ -447,7 +484,9 @@ export function EditTenantModal({
 
     const payload: UpdateTenantPayload = {
       nome: cleanName,
+      plan: plano,
       plano,
+      maxActiveDoctors: maxDoctorsResolution.value,
       cor_primaria: normalizedColor,
     };
 
@@ -553,7 +592,7 @@ export function EditTenantModal({
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Editar Identidade do Ambiente
+                Editar Identidade e Plano do Ambiente
               </h2>
               <p className="font-mono font-mono-num text-xs text-slate-500">
                 {tenant.slug}.frdoc.com.br · {tenant.db_name}
@@ -585,27 +624,114 @@ export function EditTenantModal({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div className="min-w-0">
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Plano
-              </label>
-              <select
-                value={plano}
-                onChange={(e) => setPlano(e.target.value)}
-                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+          {/* Bloco Plano & Limite de Médicos Ativos */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Users className="h-3.5 w-3.5 text-emerald-600" />
+                Plano &amp; Limite de Médicos Ativos
+              </span>
+              <span
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                  customMaxDoctors.trim()
+                    ? resolvedLimitPreview.ok
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-rose-200 bg-rose-50 text-rose-700"
+                    : "border-slate-200 bg-white text-slate-600"
+                }`}
               >
-                {hasCustomPlan && (
-                  <option value={plano}>{plano}</option>
-                )}
-                {PLATFORM_PLAN_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label} ({opt.value})
-                  </option>
-                ))}
-              </select>
+                {customMaxDoctors.trim()
+                  ? resolvedLimitPreview.ok &&
+                    resolvedLimitPreview.value !== null
+                    ? `Teto personalizado: ${formatDoctorsLimitLabel(resolvedLimitPreview.value, { withPrefix: false })}`
+                    : "Limite inválido (mín. 1)"
+                  : `Teto padrão: ${selectedPlanOption?.defaultLimitLabel ?? "Livre / Sob consulta"}`}
+              </span>
             </div>
 
+            <div className="space-y-3">
+              <div className="min-w-0">
+                <label
+                  htmlFor="edit-tenant-plan"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Plano
+                </label>
+                <select
+                  id="edit-tenant-plan"
+                  value={plano}
+                  onChange={(e) => {
+                    setPlano(e.target.value);
+                    setValidationError(null);
+                  }}
+                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                >
+                  {hasCustomPlan && (
+                    <option value={plano}>
+                      {formatPlatformPlanLabel(plano)} (legado)
+                    </option>
+                  )}
+                  {PLATFORM_PLAN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label} — {opt.optionHint}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="min-w-0">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="edit-tenant-max-doctors"
+                    className="text-xs font-medium text-slate-700"
+                  >
+                    Limite personalizado de médicos ativos{" "}
+                    <span className="font-normal text-slate-400">
+                      (opcional)
+                    </span>
+                  </label>
+                  {customMaxDoctors.trim() !== "" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomMaxDoctors("");
+                        setValidationError(null);
+                      }}
+                      className="shrink-0 text-[11px] font-medium text-emerald-700 transition hover:text-emerald-800 hover:underline"
+                    >
+                      Usar padrão do plano
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="edit-tenant-max-doctors"
+                  type="number"
+                  min={1}
+                  max={PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND}
+                  step={1}
+                  inputMode="numeric"
+                  value={customMaxDoctors}
+                  onChange={(e) => {
+                    setCustomMaxDoctors(e.target.value.replace(/[^\d]/g, ""));
+                    setValidationError(null);
+                  }}
+                  placeholder={
+                    selectedPlanOption?.defaultMaxActiveDoctors !== null &&
+                    selectedPlanOption?.defaultMaxActiveDoctors !== undefined
+                      ? `Padrão do plano: ${selectedPlanOption.defaultMaxActiveDoctors}`
+                      : selectedPlanOption?.defaultLimitLabel ??
+                        "Livre / Sob consulta"
+                  }
+                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                />
+                <p className="mt-1.5 text-[11px] leading-snug text-slate-500">
+                  {CUSTOM_MAX_DOCTORS_HELPER_TEXT}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div className="min-w-0">
               <label
                 htmlFor="edit-tenant-primary-color"
@@ -634,19 +760,19 @@ export function EditTenantModal({
                 />
               </div>
             </div>
-          </div>
 
-          <div className="min-w-0">
-            <label className="mb-1 block text-xs font-medium text-slate-700">
-              WhatsApp
-            </label>
-            <input
-              type="text"
-              value={whatsapp}
-              onChange={(e) => setWhatsapp(e.target.value)}
-              placeholder="(31) 99999-9999"
-              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-            />
+            <div className="min-w-0">
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                WhatsApp
+              </label>
+              <input
+                type="text"
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder="(31) 99999-9999"
+                className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono font-mono-num text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+              />
+            </div>
           </div>
 
           <ClinicLogoUpload
@@ -687,7 +813,7 @@ export function EditTenantModal({
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Salvar Identidade
+              Salvar Alterações
             </button>
           </div>
         </form>

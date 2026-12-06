@@ -15,6 +15,10 @@ import {
   type HqUnlinkClinicStatus,
   type UpdateTenantPayload,
 } from "@/lib/platform-api";
+import {
+  normalizeOfficialPlatformPlan,
+  PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND,
+} from "@/lib/platform-plans";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -36,11 +40,41 @@ const preprocessHexColor = (val: unknown): unknown => {
     : `#${trimmed.toUpperCase()}`;
 };
 
+const preprocessMaxActiveDoctors = (val: unknown): unknown => {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (/^\d+$/.test(trimmed)) {
+      return Number.parseInt(trimmed, 10);
+    }
+    return trimmed;
+  }
+  return val;
+};
+
 const updateSchema = z
   .object({
     status: z.enum(["ativo", "suspenso"]),
     nome: z.string().trim().min(2).max(255),
+    plan: z.string().trim().min(1).max(50),
     plano: z.string().trim().min(1).max(50),
+    maxActiveDoctors: z.preprocess(
+      preprocessMaxActiveDoctors,
+      z
+        .number({
+          invalid_type_error:
+            "O limite de médicos ativos deve ser um número inteiro positivo.",
+        })
+        .int("O limite de médicos ativos deve ser um número inteiro positivo.")
+        .min(1, "O limite de médicos ativos deve ser no mínimo 1.")
+        .max(
+          PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND,
+          `O limite de médicos ativos deve ser no máximo ${PLATFORM_MAX_ACTIVE_DOCTORS_UPPER_BOUND}.`
+        )
+        .nullable()
+    ),
     cor_primaria: z.preprocess(
       preprocessHexColor,
       z
@@ -110,7 +144,16 @@ export async function PATCH(
   }
 
   try {
-    const payload = parsed.data as UpdateTenantPayload;
+    const { plan: rawPlanInput, plano: rawPlanoInput, ...rest } = parsed.data;
+    const rawPlan = rawPlanInput ?? rawPlanoInput;
+    const resolvedPlan = rawPlan
+      ? (normalizeOfficialPlatformPlan(rawPlan) ?? rawPlan)
+      : undefined;
+
+    const payload: UpdateTenantPayload = {
+      ...rest,
+      ...(resolvedPlan ? { plan: resolvedPlan, plano: resolvedPlan } : {}),
+    };
     const result = await updatePlatformTenant(slug, payload);
 
     if (!result || result.sucesso !== true || !result.tenant || !result.tenant.slug) {

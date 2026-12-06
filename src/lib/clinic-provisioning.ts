@@ -1,5 +1,12 @@
 import type { PlanTier } from "@prisma/client";
 import type { PlatformTenant } from "@/lib/platform-api";
+import {
+  PLATFORM_PLAN_OPTIONS,
+  type OfficialPlatformPlanValue,
+} from "@/lib/platform-plans";
+import { resolveClinicPlanCode } from "@/lib/pricing";
+
+export { PLATFORM_PLAN_OPTIONS };
 
 export const RESERVED_PLATFORM_SLUGS = new Set([
   "www",
@@ -18,13 +25,6 @@ export const RESERVED_PLATFORM_SLUGS = new Set([
   "suporte",
   "docs",
 ]);
-
-export const PLATFORM_PLAN_OPTIONS = [
-  { value: "profissional", label: "Profissional" },
-  { value: "enterprise", label: "Enterprise" },
-  { value: "starter", label: "Starter" },
-  { value: "demo", label: "Demo" },
-] as const;
 
 export const PLATFORM_SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,40}[a-z0-9])?$/;
 
@@ -124,16 +124,24 @@ export function validatePlatformSlug(slug: string): string | null {
   return null;
 }
 
-export function mapPlanTierToPlatformPlan(tier?: PlanTier | null): string {
-  switch (tier) {
-    case "SMALL":
-      return "starter";
+export function mapPlanTierToPlatformPlan(
+  tier?: PlanTier | null,
+  activeDoctors?: number | null
+): OfficialPlatformPlanValue {
+  const code = resolveClinicPlanCode(tier, activeDoctors);
+  switch (code) {
+    case "SOLO":
+      return "solo";
+    case "ESSENCIAL":
+      return "essencial";
+    case "PRO":
+      return "pro";
+    case "PRIME":
+      return "prime";
     case "ENTERPRISE":
       return "enterprise";
-    case "MEDIUM":
-    case "LARGE":
     default:
-      return "profissional";
+      return "essencial";
   }
 }
 

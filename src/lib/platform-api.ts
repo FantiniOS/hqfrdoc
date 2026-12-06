@@ -9,6 +9,10 @@
 // ============================================================================
 import { NextResponse } from "next/server";
 import { normalizeHexColor } from "@/lib/color";
+import {
+  normalizeMaxActiveDoctorsValue,
+  normalizeOfficialPlatformPlan,
+} from "@/lib/platform-plans";
 
 export const PLATFORM_TIMEOUT_PROVISION_MS = 30_000;
 export const PLATFORM_TIMEOUT_DELETE_MS = 30_000;
@@ -24,6 +28,9 @@ export interface PlatformTenant {
   db_name: string;
   status: PlatformTenantStatus;
   plano: string;
+  plan?: string;
+  maxActiveDoctors?: number | null;
+  max_active_doctors?: number | null;
   logo_url: string | null;
   cor_primaria: string | null;
   whatsapp: string | null;
@@ -40,7 +47,9 @@ export interface PlatformListTenantsResponse {
 export interface ProvisionClinicPayload {
   slug: string;
   nome: string;
+  plan?: string;
   plano?: string;
+  maxActiveDoctors?: number | null;
   cor_primaria?: string;
   logo_url?: string;
   whatsapp?: string;
@@ -95,7 +104,9 @@ export interface HqProvisionClinicResponse extends ProvisionClinicResponse {
 export interface UpdateTenantPayload {
   status?: PlatformTenantStatus;
   nome?: string;
+  plan?: string;
   plano?: string;
+  maxActiveDoctors?: number | null;
   cor_primaria?: string | null;
   logo_url?: string | null;
   whatsapp?: string | null;
@@ -247,9 +258,47 @@ function safeUpstreamMessage(data: unknown, fallback: string): string {
 
 function normalizeTenantRecord(tenant: PlatformTenant): PlatformTenant {
   if (!tenant || typeof tenant !== "object") return tenant;
+
+  const record = tenant as unknown as Record<string, unknown>;
+  const rawPlanCandidate =
+    typeof record.plan === "string" && record.plan.trim()
+      ? record.plan.trim()
+      : typeof record.plano === "string" && record.plano.trim()
+        ? record.plano.trim()
+        : "";
+  const resolvedPlan = rawPlanCandidate
+    ? (normalizeOfficialPlatformPlan(rawPlanCandidate) ?? rawPlanCandidate)
+    : tenant.plano;
+
+  const limitKeys = [
+    "maxActiveDoctors",
+    "max_active_doctors",
+    "maxMedicosAtivos",
+    "max_medicos_ativos",
+  ] as const;
+
+  let hasLimitField = false;
+  let normalizedLimit: number | null = null;
+  for (const key of limitKeys) {
+    if (key in record && record[key] !== undefined) {
+      hasLimitField = true;
+      const parsed = normalizeMaxActiveDoctorsValue(record[key]);
+      if (parsed !== null) {
+        normalizedLimit = parsed;
+        break;
+      }
+    }
+  }
+
   const normalizedColor = normalizeHexColor(tenant.cor_primaria);
-  if (!normalizedColor) return tenant;
-  return { ...tenant, cor_primaria: normalizedColor };
+
+  return {
+    ...tenant,
+    plano: resolvedPlan,
+    plan: resolvedPlan,
+    ...(hasLimitField ? { maxActiveDoctors: normalizedLimit } : {}),
+    ...(normalizedColor ? { cor_primaria: normalizedColor } : {}),
+  };
 }
 
 function safeUpstreamCode(data: unknown, fallback: string): string {
@@ -527,10 +576,20 @@ export async function listPlatformTenants(): Promise<PlatformListTenantsResponse
 export async function provisionPlatformClinic(
   payload: ProvisionClinicPayload
 ): Promise<ProvisionClinicResponse> {
+  const rawPlan = payload.plan ?? payload.plano;
+  const resolvedPlan =
+    typeof rawPlan === "string" && rawPlan.trim()
+      ? (normalizeOfficialPlatformPlan(rawPlan) ?? rawPlan.trim())
+      : undefined;
+  const normalizedBody: ProvisionClinicPayload = {
+    ...payload,
+    ...(resolvedPlan ? { plan: resolvedPlan, plano: resolvedPlan } : {}),
+  };
+
   const data = await platformRequest<ProvisionClinicResponse>(
     "POST",
     "/api/internal/provisionar-clinica",
-    { body: payload, timeoutMs: PLATFORM_TIMEOUT_PROVISION_MS }
+    { body: normalizedBody, timeoutMs: PLATFORM_TIMEOUT_PROVISION_MS }
   );
   return {
     ...data,
@@ -542,10 +601,20 @@ export async function updatePlatformTenant(
   slug: string,
   payload: UpdateTenantPayload
 ): Promise<UpdateTenantResponse> {
+  const rawPlan = payload.plan ?? payload.plano;
+  const resolvedPlan =
+    typeof rawPlan === "string" && rawPlan.trim()
+      ? (normalizeOfficialPlatformPlan(rawPlan) ?? rawPlan.trim())
+      : undefined;
+  const normalizedBody: UpdateTenantPayload = {
+    ...payload,
+    ...(resolvedPlan ? { plan: resolvedPlan, plano: resolvedPlan } : {}),
+  };
+
   const data = await platformRequest<UpdateTenantResponse>(
     "PATCH",
     `/api/internal/tenants/${encodeURIComponent(slug)}`,
-    { body: payload, timeoutMs: PLATFORM_TIMEOUT_DEFAULT_MS }
+    { body: normalizedBody, timeoutMs: PLATFORM_TIMEOUT_DEFAULT_MS }
   );
   return {
     ...data,
