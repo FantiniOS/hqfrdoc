@@ -51,6 +51,7 @@ export function HqShell({
   const isPartner = role === "PARCEIRO";
   const navItems = isPartner ? PARTNER_NAV_ITEMS : ADMIN_NAV_ITEMS;
   const homeHref = isPartner ? "/parceiro/indicacoes" : "/";
+  const passwordHref = isPartner ? "/parceiro/senha" : "/configuracoes#seguranca";
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -120,12 +121,17 @@ export function HqShell({
 
         <div className="border-t border-[#E2E8F0] p-3">
           <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5">
-            <div className="flex min-w-0 items-center gap-2 text-xs">
+            <Link
+              href={passwordHref}
+              title="Alterar minha senha"
+              aria-label={`Alterar minha senha (${username})`}
+              className="group flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-xs transition hover:bg-slate-100"
+            >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#059669]" />
-              <span className="truncate font-medium text-[#0F172A]">
+              <span className="truncate font-medium text-[#0F172A] transition group-hover:text-[#059669]">
                 {username}
               </span>
-            </div>
+            </Link>
             <button
               type="button"
               onClick={() => void handleLogout()}

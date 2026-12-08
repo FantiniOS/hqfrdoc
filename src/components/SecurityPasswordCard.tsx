@@ -115,7 +115,10 @@ export function SecurityPasswordCard() {
   const busy = saving || redirecting;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-5">
+    <section
+      id="seguranca"
+      className="scroll-mt-6 rounded-xl border border-slate-200 bg-white p-5"
+    >
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
           <div>
