@@ -200,33 +200,24 @@ export async function authenticateUserCredentials(
   password: string
 ): Promise<LoginResult> {
   const cleanId = identifier.trim();
-
-  // 1. Primeiro verifica credenciais do proprietário (.env) — garante 100% de compatibilidade com o login atual
-  const ownerCheck = await verifyOwnerCredentials(cleanId, password);
-  if (ownerCheck.ok) {
-    return {
-      ok: true,
-      session: {
-        sub: ownerCheck.username,
-        uid: null,
-        name: ownerCheck.username,
-        role: "ADMIN",
-        isEnvOwner: true,
-      },
-    };
-  }
-
-  // 2. Consulta usuário cadastrado no banco de dados (por username normalizado ou e-mail opcional)
   const normalizedUser = normalizeUsername(cleanId);
-  const normalizedEmail = cleanId.toLowerCase();
+  const lowerId = cleanId.toLowerCase();
+
   const lookupFilters: Array<{ username?: string; email?: string }> = [];
   if (normalizedUser) {
     lookupFilters.push({ username: normalizedUser });
   }
-  if (normalizedEmail.includes("@")) {
-    lookupFilters.push({ email: normalizedEmail });
+  if (lowerId && lowerId !== normalizedUser && !lowerId.includes("@")) {
+    lookupFilters.push({ username: lowerId });
+  }
+  if (lowerId.includes("@")) {
+    lookupFilters.push({ email: lowerId });
   }
 
+  // 1. Consulta usuário cadastrado no banco de dados (por username ou e-mail).
+  // Quando existe registro em User (incluindo o proprietário após alterar a senha pelo painel),
+  // o hash salvo no banco tem precedência exclusiva, invalidando a senha antiga do .env.
+  let dbLookupFailed = false;
   if (lookupFilters.length > 0) {
     try {
       const dbUser = await prisma.user.findFirst({
@@ -267,14 +258,39 @@ export async function authenticateUserCredentials(
         };
       }
     } catch (err) {
+      dbLookupFailed = true;
       console.error("[auth-server] Erro ao consultar tabela User no login:", err);
     }
   }
 
+  // 2. Fallback para credenciais do proprietário configuradas em .env
+  // (somente quando não existe registro equivalente em User e a consulta ao banco foi bem-sucedida)
+  let ownerCheck:
+    | { ok: true; username: string }
+    | { ok: false; reason: "misconfigured" | "invalid" } = {
+    ok: false,
+    reason: "invalid",
+  };
+  if (!dbLookupFailed) {
+    ownerCheck = await verifyOwnerCredentials(cleanId, password);
+    if (ownerCheck.ok) {
+      return {
+        ok: true,
+        session: {
+          sub: ownerCheck.username,
+          uid: null,
+          name: ownerCheck.username,
+          role: "ADMIN",
+          isEnvOwner: true,
+        },
+      };
+    }
+  }
+
   // 3. Fallback unificado: se informar e-mail de investidor no login geral, autentica como INVESTOR
-  if (normalizedEmail.includes("@")) {
+  if (lowerId.includes("@")) {
     const investorCheck = await authenticateInvestorCredentials(
-      normalizedEmail,
+      lowerId,
       password
     );
     if (investorCheck.ok || investorCheck.reason === "inactive") {
@@ -344,10 +360,27 @@ async function resolveVerifiedSession(): Promise<SessionResolution> {
     }
   }
 
-  // Sessão do proprietário (.env) permanece sempre ativa como ADMIN
+  // Sessão do proprietário (.env) permanece ativa como ADMIN enquanto não existir registro migrado em User
   if (payload.isEnvOwner || !payload.uid) {
     const expectedUser = process.env.HQ_ADMIN_USER?.trim();
     if (expectedUser && !timingSafeStringEqual(payload.sub, expectedUser)) {
+      return { status: "unauthenticated" };
+    }
+    const ownerUsername =
+      normalizeUsername(payload.sub) || payload.sub.trim().toLowerCase();
+    try {
+      const migratedOwner = await prisma.user.findUnique({
+        where: { username: ownerUsername },
+        select: { id: true },
+      });
+      if (migratedOwner) {
+        return { status: "unauthenticated" };
+      }
+    } catch (err) {
+      console.error(
+        "[auth-server] Falha ao verificar sessão do proprietário:",
+        err
+      );
       return { status: "unauthenticated" };
     }
     return {

@@ -2,12 +2,13 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-react";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isExpired = searchParams.get("expired") === "1";
+  const isPasswordChanged = searchParams.get("passwordChanged") === "1";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -84,7 +85,17 @@ function LoginForm() {
             Acesso restrito para administração e parceiros autorizados.
           </p>
 
-          {isExpired && !error && (
+          {isPasswordChanged && !error && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-[#059669]">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
+              <span>
+                Senha atualizada com sucesso. Entre novamente usando sua nova
+                senha.
+              </span>
+            </div>
+          )}
+
+          {isExpired && !isPasswordChanged && !error && (
             <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
               <span>

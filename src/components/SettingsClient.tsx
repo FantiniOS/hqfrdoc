@@ -10,6 +10,7 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
+import { SecurityPasswordCard } from "@/components/SecurityPasswordCard";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import {
   centsToReaisString,
@@ -851,6 +852,9 @@ export function SettingsClient() {
           </div>
         </form>
       </section>
+
+      {/* Segurança & Alteração de Senha */}
+      <SecurityPasswordCard />
 
       {/* Gaveta Lateral de Custo Fixo */}
       <SlideOverDrawer
