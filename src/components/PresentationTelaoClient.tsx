@@ -14,11 +14,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
-  DEFAULT_PRESENTATION_ESPECIALIDADE,
   DEFAULT_PRESENTATION_SUBTITLE,
   getConfiguredPublicAppOrigin,
   getPresentationHubPath,
-  type PublicPresentationDto,
+  type PublicEnvironmentPresentationDto,
 } from "@/lib/presentation";
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -46,12 +45,22 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+function hexToRgba(hex: string | null, alpha: number): string {
+  if (!hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) {
+    return `rgba(37, 99, 235, ${alpha})`;
+  }
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function PresentationTelaoClient({
   presentation,
   initialOrigin,
   initialQrSvg,
 }: {
-  presentation: PublicPresentationDto;
+  presentation: PublicEnvironmentPresentationDto;
   initialOrigin: string;
   initialQrSvg: string;
 }) {
@@ -63,7 +72,7 @@ export function PresentationTelaoClient({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [downloading, setDownloading] = useState<"png" | "svg" | null>(null);
-  const [clinicLogoFailed, setClinicLogoFailed] = useState(false);
+  const [envLogoFailed, setEnvLogoFailed] = useState(false);
 
   const hubPath = useMemo(
     () => getPresentationHubPath(presentation.slug),
@@ -116,7 +125,6 @@ export function PresentationTelaoClient({
     };
   }, [targetUrl]);
 
-  // Monitora estado real de Fullscreen (F11 / botão)
   useEffect(() => {
     function handleFullscreenChange() {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -135,7 +143,7 @@ export function PresentationTelaoClient({
         await document.exitFullscreen();
       }
     } catch {
-      // Alguns navegadores bloqueiam API fullscreen fora de gesto direto
+      // Alguns navegadores exigem gesto direto do usuário
     }
   }
 
@@ -160,7 +168,7 @@ export function PresentationTelaoClient({
       });
       const link = document.createElement("a");
       link.href = dataUrl;
-      link.download = `qr-frdoc-${presentation.slug || "apresentacao"}.png`;
+      link.download = `qr-frdoc-${presentation.slug}.png`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -188,7 +196,7 @@ export function PresentationTelaoClient({
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `qr-frdoc-${presentation.slug || "apresentacao"}.svg`;
+      link.download = `qr-frdoc-${presentation.slug}.svg`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -198,28 +206,18 @@ export function PresentationTelaoClient({
     }
   }
 
-  const { mode, nome, especialidade, logoUrl, presentationConfig } = presentation;
-  const showClinicLogo =
-    mode === "clinic" && Boolean(logoUrl) && !clinicLogoFailed;
-
-  const subtitle =
-    especialidade &&
-    especialidade.toLowerCase() !==
-      DEFAULT_PRESENTATION_ESPECIALIDADE.toLowerCase()
-      ? `Ecossistema Clínico para ${especialidade}`
-      : DEFAULT_PRESENTATION_SUBTITLE;
-
-  const cpfTeste = presentationConfig.cpf_teste_demo;
+  const { nome, logoUrl, corPrimaria, cpfTeste } = presentation;
+  const showEnvLogo = Boolean(logoUrl) && !envLogoFailed;
+  const accentGlow = hexToRgba(corPrimaria, 0.22);
 
   return (
     <div className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#040A16] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-100">
-      {/* Fundo arquitetônico navy + royal blue + ciano para projeção widescreen */}
+      {/* Fundo arquitetônico dark navy + royal/ciano + acento sutil do ambiente */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0"
         style={{
-          background:
-            "radial-gradient(60% 65% at 15% 10%, rgba(37,99,235,0.24) 0%, rgba(4,10,22,0) 65%), radial-gradient(50% 65% at 88% 55%, rgba(6,182,212,0.18) 0%, rgba(4,10,22,0) 70%)",
+          background: `radial-gradient(60% 65% at 15% 10%, ${accentGlow} 0%, rgba(4,10,22,0) 65%), radial-gradient(50% 65% at 88% 55%, rgba(6,182,212,0.18) 0%, rgba(4,10,22,0) 70%)`,
         }}
       />
       <div
@@ -235,9 +233,8 @@ export function PresentationTelaoClient({
       {/* Área Principal Widescreen */}
       <main className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 items-center px-6 py-8 sm:px-10 lg:px-14 xl:px-16">
         <div className="grid w-full grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12 xl:gap-16">
-          {/* ESQUERDA: Marca Co-Branded + Título + 3 Passos Objetivos */}
+          {/* ESQUERDA: Marca Co-Branded + Título + 3 Passos */}
           <div className="space-y-7 lg:col-span-7 xl:space-y-8">
-            {/* Lockup de Marcas */}
             <div className="flex flex-wrap items-center gap-4">
               {/* Logo Oficial FRdoc inalterada */}
               <div className="inline-flex h-14 items-center justify-center rounded-2xl bg-white px-5 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.4)] ring-1 ring-white/25 sm:h-16 sm:px-6">
@@ -249,7 +246,7 @@ export function PresentationTelaoClient({
                 />
               </div>
 
-              {showClinicLogo && logoUrl && (
+              {showEnvLogo && logoUrl && (
                 <>
                   <span
                     aria-hidden="true"
@@ -262,7 +259,7 @@ export function PresentationTelaoClient({
                     <img
                       src={logoUrl}
                       alt={`Logo ${nome}`}
-                      onError={() => setClinicLogoFailed(true)}
+                      onError={() => setEnvLogoFailed(true)}
                       className="max-h-10 max-w-[200px] object-contain"
                     />
                   </div>
@@ -270,18 +267,13 @@ export function PresentationTelaoClient({
               )}
             </div>
 
-            {/* Badge Clínica Convidada / Subtítulo */}
             <div className="space-y-3">
               <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-4 py-1.5 text-xs font-semibold tracking-wide text-cyan-200 sm:text-sm">
                 <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
-                {mode === "clinic" ? (
-                  <span>
-                    Apresentação exclusiva ·{" "}
-                    <strong className="text-white">{nome}</strong>
-                  </span>
-                ) : (
-                  <span>{subtitle}</span>
-                )}
+                <span>
+                  Apresentação exclusiva ·{" "}
+                  <strong className="text-white">{nome}</strong>
+                </span>
               </div>
 
               <h1 className="max-w-2xl text-3xl font-bold tracking-tight text-white sm:text-4xl lg:text-[42px] xl:text-[52px] xl:leading-[1.08]">
@@ -292,14 +284,12 @@ export function PresentationTelaoClient({
                 no seu celular
               </h1>
 
-              {mode === "clinic" && (
-                <p className="text-base font-medium text-slate-300 sm:text-lg">
-                  {subtitle}
-                </p>
-              )}
+              <p className="text-base font-medium text-slate-300 sm:text-lg">
+                {DEFAULT_PRESENTATION_SUBTITLE}
+              </p>
             </div>
 
-            {/* 3 Passos Objetivos de Alta Legibilidade */}
+            {/* 3 Passos Reais da Experiência no Celular */}
             <ol className="space-y-3.5 sm:space-y-4">
               <li className="flex items-start gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/65 px-5 py-4 backdrop-blur-sm">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 font-mono-num text-base font-bold text-white shadow-md">
@@ -307,7 +297,7 @@ export function PresentationTelaoClient({
                 </span>
                 <div className="min-w-0 pt-0.5">
                   <p className="text-base font-semibold text-white sm:text-lg xl:text-xl">
-                    Aponte a câmera para o QR Code
+                    Aponte a câmera do celular para o QR Code
                   </p>
                   <p className="mt-0.5 text-sm text-slate-400 sm:text-base">
                     Acesso instantâneo no navegador — sem instalar app e sem
@@ -316,51 +306,46 @@ export function PresentationTelaoClient({
                 </div>
               </li>
 
-              <li className="flex items-start gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/65 px-5 py-4 backdrop-blur-sm">
+              <li className="flex items-start gap-4 rounded-2xl border border-cyan-500/35 bg-gradient-to-r from-[#0C2142]/85 to-slate-900/75 px-5 py-4 backdrop-blur-sm">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 font-mono-num text-base font-bold text-white shadow-md">
                   2
                 </span>
-                <div className="min-w-0 pt-0.5">
+                <div className="min-w-0 flex-1 pt-0.5">
                   <p className="text-base font-semibold text-white sm:text-lg xl:text-xl">
-                    Inicie a triagem no WhatsApp oficial
+                    Inicie a triagem ao vivo pelo WhatsApp oficial
                   </p>
-                  <p className="mt-0.5 text-sm text-slate-400 sm:text-base">
-                    Experimente o atendimento inteligente do FRdoc Plus ao vivo.
-                  </p>
+                  {cpfTeste ? (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                      <span className="inline-flex items-center rounded-xl border border-cyan-400/45 bg-[#050C1B] px-4 py-2 font-mono-num text-2xl font-bold tracking-wider text-cyan-200 shadow-inner sm:text-3xl xl:text-4xl">
+                        {cpfTeste}
+                      </span>
+                      <span className="text-xs leading-snug text-slate-300 sm:text-sm">
+                        CPF fictício de teste · Toque em{" "}
+                        <strong className="text-white">Retorno</strong> e envie
+                        este número
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="mt-0.5 text-sm text-slate-300 sm:text-base">
+                      Experimente a recepção clínica inteligente do FRdoc Plus
+                      ao vivo.
+                    </p>
+                  )}
                 </div>
               </li>
 
-              <li className="flex items-start gap-4 rounded-2xl border border-cyan-500/35 bg-gradient-to-r from-[#0C2142]/85 to-slate-900/75 px-5 py-4 backdrop-blur-sm">
+              <li className="flex items-start gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/65 px-5 py-4 backdrop-blur-sm">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 font-mono-num text-base font-bold text-white shadow-md">
                   3
                 </span>
-                <div className="min-w-0 flex-1 pt-0.5">
-                  {cpfTeste ? (
-                    <>
-                      <p className="text-base font-semibold text-white sm:text-lg xl:text-xl">
-                        Use o CPF de demonstração
-                      </p>
-                      <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                        <span className="inline-flex items-center rounded-xl border border-cyan-400/45 bg-[#050C1B] px-4 py-2 font-mono-num text-2xl font-bold tracking-wider text-cyan-200 shadow-inner sm:text-3xl xl:text-4xl">
-                          {cpfTeste}
-                        </span>
-                        <span className="text-xs leading-snug text-slate-300 sm:text-sm">
-                          Toque em <strong className="text-white">Retorno</strong>{" "}
-                          e envie este CPF fictício
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-base font-semibold text-white sm:text-lg xl:text-xl">
-                        Explore a triagem e o Prontuário Demo
-                      </p>
-                      <p className="mt-0.5 text-sm text-slate-300 sm:text-base">
-                        Navegue também pelo ambiente de demonstração da FRdoc
-                        Plataforma.
-                      </p>
-                    </>
-                  )}
+                <div className="min-w-0 pt-0.5">
+                  <p className="text-base font-semibold text-white sm:text-lg xl:text-xl">
+                    Abra o PWA do Paciente direto no seu celular
+                  </p>
+                  <p className="mt-0.5 text-sm text-slate-400 sm:text-base">
+                    Conheça o aplicativo web do paciente sem precisar baixar da
+                    loja.
+                  </p>
                 </div>
               </li>
             </ol>
@@ -369,7 +354,6 @@ export function PresentationTelaoClient({
           {/* DIREITA: QR Code Vetorial Gigante em Moldura Branca de Alto Contraste */}
           <div className="flex flex-col items-center justify-center lg:col-span-5">
             <div className="relative flex flex-col items-center">
-              {/* Halo azul/ciano sutil atrás da moldura */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -inset-4 rounded-[36px] bg-gradient-to-br from-blue-500/30 via-cyan-400/20 to-blue-700/25 blur-2xl"
@@ -400,7 +384,7 @@ export function PresentationTelaoClient({
         </div>
       </main>
 
-      {/* Controles Discretos no Rodapé (sem poluir a projeção) */}
+      {/* Controles Discretos no Rodapé */}
       <footer className="relative z-10 border-t border-slate-800/60 bg-[#040A16]/70 px-6 py-3 backdrop-blur-sm">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
           <p className="text-[11px] font-medium text-slate-500">

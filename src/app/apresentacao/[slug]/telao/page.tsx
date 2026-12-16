@@ -4,7 +4,7 @@ import { PresentationUnavailable } from "@/components/PresentationUnavailable";
 import { getPresentationHubPath } from "@/lib/presentation";
 import {
   generatePresentationQrSvg,
-  getPublicClinicPresentationBySlug,
+  getPublicEnvironmentPresentationBySlug,
   resolvePublicPresentationOrigin,
 } from "@/lib/presentation-server";
 
@@ -16,7 +16,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const result = await getPublicClinicPresentationBySlug(slug);
+  const result = await getPublicEnvironmentPresentationBySlug(slug);
 
   if (!result.available) {
     return {
@@ -31,14 +31,14 @@ export async function generateMetadata({
   };
 }
 
-export default async function ClinicTelaoPage({
+export default async function EnvironmentTelaoPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
   const [result, initialOrigin] = await Promise.all([
-    getPublicClinicPresentationBySlug(slug),
+    getPublicEnvironmentPresentationBySlug(slug),
     resolvePublicPresentationOrigin(),
   ]);
 

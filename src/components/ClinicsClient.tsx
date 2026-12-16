@@ -39,6 +39,7 @@ import {
   type ClinicSaveResult,
   type PartnerOption,
 } from "@/components/ClinicModal";
+import { EnvironmentHubModal } from "@/components/EnvironmentHubModal";
 import { ProvisionClinicModal } from "@/components/ProvisionClinicModal";
 import {
   DeleteTenantModal,
@@ -58,21 +59,18 @@ import {
   type ContractGenerationSummary,
 } from "@/lib/contract";
 import { formatBRL, formatDateBR, getSubdomainUrl } from "@/lib/format";
-import {
-  getConfiguredPublicAppOrigin,
-  getPresentationHubPath,
-  getPresentationTelaoPath,
-  normalizeGlobalPresentationDefaults,
-  parseClinicPresentationConfig,
-  SYSTEM_PRESENTATION_DEFAULTS,
-  type PresentationGlobalDefaults,
-} from "@/lib/presentation";
 import type {
   HqProvisionClinicResponse,
   PlatformListTenantsResponse,
   PlatformTenant,
 } from "@/lib/platform-api";
 import { getPlatformPlanDisplay } from "@/lib/platform-plans";
+import {
+  normalizeGlobalPresentationDefaults,
+  SYSTEM_PRESENTATION_DEFAULTS,
+  type EnvironmentPresentationHubRecord,
+  type PresentationGlobalDefaults,
+} from "@/lib/presentation";
 import {
   CLINIC_STATUS_META,
   getClinicPlanMeta,
@@ -105,8 +103,6 @@ export function ClinicsClient() {
   const [clinics, setClinics] = useState<ClinicRecord[]>([]);
   const [partners, setPartners] = useState<PartnerOption[]>([]);
   const [defaultFidelityMonths, setDefaultFidelityMonths] = useState(12);
-  const [presentationDefaults, setPresentationDefaults] =
-    useState<PresentationGlobalDefaults>(SYSTEM_PRESENTATION_DEFAULTS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -117,14 +113,8 @@ export function ClinicsClient() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [copiedContractId, setCopiedContractId] = useState<string | null>(null);
-  const [copiedHubKey, setCopiedHubKey] = useState<string | null>(null);
-  const [togglingHubId, setTogglingHubId] = useState<string | null>(null);
   const [contractFeedback, setContractFeedback] =
     useState<ContractGenerationSummary | null>(null);
-  const [presentationFeedback, setPresentationFeedback] = useState<{
-    clinicName: string;
-    slug: string;
-  } | null>(null);
 
   // Estado dos Ambientes na Plataforma (frdoc_master via BFF)
   const [tenants, setTenants] = useState<PlatformTenant[]>([]);
@@ -143,6 +133,13 @@ export function ClinicsClient() {
     useState<PlatformTenant | null>(null);
   const [deleteModalTenant, setDeleteModalTenant] =
     useState<PlatformTenant | null>(null);
+  const [hubModalTenant, setHubModalTenant] =
+    useState<PlatformTenant | null>(null);
+  const [hubBySlug, setHubBySlug] = useState<
+    Record<string, EnvironmentPresentationHubRecord>
+  >({});
+  const [hubGlobalDefaults, setHubGlobalDefaults] =
+    useState<PresentationGlobalDefaults>(SYSTEM_PRESENTATION_DEFAULTS);
   const [tenantDeleteFeedback, setTenantDeleteFeedback] =
     useState<DeleteTenantResult | null>(null);
 
@@ -162,11 +159,6 @@ export function ClinicsClient() {
       }
       if (typeof json.defaultFidelityMonths === "number") {
         setDefaultFidelityMonths(json.defaultFidelityMonths);
-      }
-      if (json.presentationDefaults) {
-        setPresentationDefaults(
-          normalizeGlobalPresentationDefaults(json.presentationDefaults)
-        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao carregar clínicas.");
@@ -237,10 +229,38 @@ export function ClinicsClient() {
     }
   }, []);
 
+  const loadEnvironmentHubs = useCallback(async () => {
+    try {
+      const res = await fetch("/api/plataforma/presentation-hub", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data) return;
+      if (Array.isArray(data.hubs)) {
+        const nextMap: Record<string, EnvironmentPresentationHubRecord> = {};
+        for (const item of data.hubs as EnvironmentPresentationHubRecord[]) {
+          if (item?.envSlug) {
+            nextMap[item.envSlug.toLowerCase()] = item;
+          }
+        }
+        setHubBySlug(nextMap);
+      }
+      if (data.presentationDefaults) {
+        setHubGlobalDefaults(
+          normalizeGlobalPresentationDefaults(data.presentationDefaults)
+        );
+      }
+    } catch {
+      // Silencioso: modal carrega sob demanda quando aberto
+    }
+  }, []);
+
   useEffect(() => {
     void loadClinics();
     void loadTenants();
-  }, [loadClinics, loadTenants]);
+    void loadEnvironmentHubs();
+  }, [loadClinics, loadTenants, loadEnvironmentHubs]);
 
   const tenantLookups = useMemo(
     () => buildTenantLookupMaps(tenants),
@@ -414,50 +434,6 @@ export function ClinicsClient() {
     setTimeout(() => setCopiedContractId(null), 2000);
   }
 
-  async function handleCopyPresentationUrl(
-    slug: string | null | undefined,
-    key: string
-  ) {
-    const origin =
-      getConfiguredPublicAppOrigin() ||
-      (typeof window !== "undefined" ? window.location.origin : "");
-    const url = `${origin}${getPresentationHubPath(slug)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedHubKey(key);
-      window.setTimeout(() => {
-        setCopiedHubKey((current) => (current === key ? null : current));
-      }, 2200);
-    } catch {
-      // ignore clipboard failures
-    }
-  }
-
-  async function handleToggleClinicHubActive(clinic: ClinicRecord) {
-    const current = parseClinicPresentationConfig(clinic.presentationConfig);
-    const nextAtivo = current.ativo === false;
-    setTogglingHubId(clinic.id);
-    setError(null);
-    try {
-      const res = await fetch(`/api/clinics/${clinic.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          quickAction: "UPDATE_PRESENTATION",
-          ativo: nextAtivo,
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? "Erro ao atualizar status do Hub de Apresentação.");
-        return;
-      }
-      await loadClinics();
-    } finally {
-      setTogglingHubId(null);
-    }
-  }
-
   async function handleDelete(clinic: ClinicRecord) {
     if (
       !window.confirm(
@@ -595,48 +571,6 @@ export function ClinicsClient() {
             >
               {tenantsLoading && tenants.length === 0 ? "…" : tenants.length}
             </span>
-          </button>
-        </div>
-
-        {/* Atalhos discretos do Hub Institucional Genérico (/apresentacao) */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px]">
-          <span className="inline-flex items-center gap-1 pr-1 font-semibold text-[#64748B]">
-            <QrCode className="h-3.5 w-3.5 text-[#059669]" />
-            Hub Institucional:
-          </span>
-          <a
-            href={getPresentationTelaoPath(null)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-md bg-[#0F172A] px-2.5 py-1 font-semibold text-white transition hover:bg-slate-800"
-          >
-            Abrir Telão
-            <ExternalLink className="h-2.5 w-2.5 opacity-80" />
-          </a>
-          <a
-            href={getPresentationHubPath(null)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
-          >
-            Ver Hub
-          </a>
-          <button
-            type="button"
-            onClick={() => void handleCopyPresentationUrl(null, "institutional")}
-            className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] bg-white px-2 py-1 font-medium text-[#64748B] transition hover:bg-slate-50 hover:text-[#0F172A]"
-          >
-            {copiedHubKey === "institutional" ? (
-              <>
-                <Check className="h-3 w-3 text-[#059669]" />
-                <span className="text-[#059669]">Copiado</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3 w-3" />
-                <span>Copiar Link</span>
-              </>
-            )}
           </button>
         </div>
       </div>
@@ -833,74 +767,6 @@ export function ClinicsClient() {
             </div>
           )}
 
-          {presentationFeedback && (
-            <div className="flex flex-col gap-3 rounded-xl border border-sky-200 bg-sky-50/75 px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-2.5">
-                <QrCode className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
-                <div className="space-y-0.5">
-                  <p className="font-semibold text-[#0F172A]">
-                    Hub de Apresentação (QR Code) gerado automaticamente para{" "}
-                    {presentationFeedback.clinicName}
-                  </p>
-                  <p className="font-mono text-[11px] text-[#334155]">
-                    {getPresentationHubPath(presentationFeedback.slug)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                <a
-                  href={getPresentationTelaoPath(presentationFeedback.slug)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
-                >
-                  <QrCode className="h-3.5 w-3.5 text-cyan-300" />
-                  Abrir Telão (QR Code)
-                </a>
-                <a
-                  href={getPresentationHubPath(presentationFeedback.slug)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
-                >
-                  <Smartphone className="h-3.5 w-3.5 text-[#059669]" />
-                  Ver Hub
-                </a>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleCopyPresentationUrl(
-                      presentationFeedback.slug,
-                      "feedback-banner"
-                    )
-                  }
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
-                >
-                  {copiedHubKey === "feedback-banner" ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-[#059669]" />
-                      <span className="text-[#059669]">Copiado</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5 text-[#64748B]" />
-                      <span>Copiar Link</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Fechar aviso do Hub de Apresentação"
-                  onClick={() => setPresentationFeedback(null)}
-                  className="rounded-md p-1 text-[#64748B] transition hover:bg-sky-100 hover:text-[#0F172A]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Tabela Limpa */}
           <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
             <div className="flex flex-col gap-3 border-b border-[#E2E8F0] px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
@@ -1005,25 +871,12 @@ export function ClinicsClient() {
                         tenants.length === 0 &&
                         !provisioning.isProvisioned &&
                         Boolean(clinic.subdomain?.trim());
-                      const hubConfig = parseClinicPresentationConfig(
-                        clinic.presentationConfig
-                      );
-                      const hubActive = hubConfig.ativo !== false;
-                      const hubSlug = clinic.presentationSlug?.trim() || "";
 
                       return (
                         <tr key={clinic.id} className="transition hover:bg-slate-50/70">
                           {/* Clínica & Origem */}
                           <td className="px-3 py-3 align-middle">
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                              {clinic.logoUrl && (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={clinic.logoUrl}
-                                  alt={`Logo ${clinic.name}`}
-                                  className="h-5 w-5 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5"
-                                />
-                              )}
                               <span className="break-words text-[13px] font-semibold leading-snug text-[#0F172A]">
                                 {clinic.name}
                               </span>
@@ -1051,7 +904,7 @@ export function ClinicsClient() {
                               </p>
                             )}
 
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <div className="mt-1">
                               {clinic.parceiro ? (
                                 <span
                                   title={`Indicado por ${clinic.parceiro.name}`}
@@ -1065,82 +918,6 @@ export function ClinicsClient() {
                                 </span>
                               )}
                             </div>
-
-                            {/* Atalhos discretos do Hub de Apresentação (QR Code) */}
-                            {hubSlug && (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
-                                <a
-                                  href={getPresentationTelaoPath(hubSlug)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title={`Abrir Telão (QR Code) de ${clinic.name}`}
-                                  className="inline-flex items-center gap-0.5 text-[#0F172A] transition hover:text-[#059669]"
-                                >
-                                  <QrCode className="h-2.5 w-2.5 text-[#059669]" />
-                                  <span>Telão</span>
-                                </a>
-                                <span className="text-slate-300">·</span>
-                                <a
-                                  href={getPresentationHubPath(hubSlug)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title={`Abrir Hub Mobile de ${clinic.name}`}
-                                  className="inline-flex items-center gap-0.5 text-[#64748B] transition hover:text-[#059669]"
-                                >
-                                  <span>Ver Hub</span>
-                                  <ExternalLink className="h-2.5 w-2.5" />
-                                </a>
-                                <span className="text-slate-300">·</span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleCopyPresentationUrl(
-                                      hubSlug,
-                                      clinic.id
-                                    )
-                                  }
-                                  title={`Copiar link /apresentacao/${hubSlug}`}
-                                  className="inline-flex items-center gap-0.5 text-[#64748B] transition hover:text-[#059669]"
-                                >
-                                  {copiedHubKey === clinic.id ? (
-                                    <>
-                                      <Check className="h-2.5 w-2.5 text-[#059669]" />
-                                      <span className="text-[#059669]">Copiado</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="h-2.5 w-2.5" />
-                                      <span>Copiar</span>
-                                    </>
-                                  )}
-                                </button>
-                                <span className="text-slate-300">·</span>
-                                <button
-                                  type="button"
-                                  disabled={togglingHubId === clinic.id}
-                                  onClick={() =>
-                                    void handleToggleClinicHubActive(clinic)
-                                  }
-                                  title={
-                                    hubActive
-                                      ? "Hub público ativo — clique para pausar"
-                                      : "Hub público pausado — clique para reativar"
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded px-1 py-0.5 text-[9px] font-semibold leading-none transition disabled:opacity-50 ${
-                                    hubActive
-                                      ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                      : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                                  }`}
-                                >
-                                  <span
-                                    className={`h-1.5 w-1.5 rounded-full ${
-                                      hubActive ? "bg-emerald-500" : "bg-slate-400"
-                                    }`}
-                                  />
-                                  {hubActive ? "Ativo" : "Pausado"}
-                                </button>
-                              </div>
-                            )}
                           </td>
 
                           {/* Responsável */}
@@ -1669,6 +1446,36 @@ export function ClinicsClient() {
                                 <span>PWA</span>
                                 <ExternalLink className="h-2.5 w-2.5" />
                               </a>
+                              {(() => {
+                                const envHub =
+                                  hubBySlug[tenant.slug.trim().toLowerCase()];
+                                const isHubPaused = envHub?.ativo === false;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setHubModalTenant(tenant)}
+                                    title={
+                                      isHubPaused
+                                        ? `Hub de Apresentação pausado para ${tenant.nome} — clique para gerenciar`
+                                        : `Abrir Hub de Apresentação (QR Code) de ${tenant.nome}`
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                                      isHubPaused
+                                        ? "border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700"
+                                        : "border-cyan-200 bg-cyan-50/70 text-cyan-800 hover:border-cyan-300 hover:bg-cyan-100/80"
+                                    }`}
+                                  >
+                                    <QrCode
+                                      className={`h-2.5 w-2.5 ${
+                                        isHubPaused
+                                          ? "text-slate-400"
+                                          : "text-cyan-700"
+                                      }`}
+                                    />
+                                    <span>Hub QR</span>
+                                  </button>
+                                );
+                              })()}
                             </div>
                           </td>
 
@@ -1756,17 +1563,10 @@ export function ClinicsClient() {
         clinic={editingClinic}
         partners={partners}
         defaultFidelityMonths={defaultFidelityMonths}
-        presentationDefaults={presentationDefaults}
         onClose={() => setDrawerOpen(false)}
         onSaved={(result?: ClinicSaveResult) => {
           if (result?.contract) {
             setContractFeedback(result.contract);
-          }
-          if (!editingClinic && result?.clinic?.presentationSlug) {
-            setPresentationFeedback({
-              clinicName: result.clinic.name,
-              slug: result.clinic.presentationSlug,
-            });
           }
           void loadClinics();
         }}
@@ -1807,6 +1607,25 @@ export function ClinicsClient() {
         tenant={deleteModalTenant}
         onClose={() => setDeleteModalTenant(null)}
         onDeleted={handleTenantDeleted}
+      />
+
+      {/* Modal Hub de Apresentação (QR Code) por Ambiente da Plataforma */}
+      <EnvironmentHubModal
+        open={Boolean(hubModalTenant)}
+        tenant={hubModalTenant}
+        initialHub={
+          hubModalTenant
+            ? (hubBySlug[hubModalTenant.slug.trim().toLowerCase()] ?? null)
+            : null
+        }
+        globalDefaults={hubGlobalDefaults}
+        onClose={() => setHubModalTenant(null)}
+        onSaved={(savedHub) => {
+          setHubBySlug((prev) => ({
+            ...prev,
+            [savedHub.envSlug.toLowerCase()]: savedHub,
+          }));
+        }}
       />
     </div>
   );

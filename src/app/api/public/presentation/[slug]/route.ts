@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getPublicClinicPresentationBySlug } from "@/lib/presentation-server";
+import { getPublicEnvironmentPresentationBySlug } from "@/lib/presentation-server";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +9,7 @@ export async function GET(
 ) {
   try {
     const { slug } = await params;
-    const result = await getPublicClinicPresentationBySlug(slug);
+    const result = await getPublicEnvironmentPresentationBySlug(slug);
 
     if (!result.available) {
       return NextResponse.json(

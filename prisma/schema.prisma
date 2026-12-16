@@ -122,10 +122,7 @@ model Clinic {
   platformUrl        String?
   provisionedAt      DateTime?
 
-  // Hub de Apresentação Automático com QR Code
-  presentationSlug   String?      @unique @map("presentation_slug")
   logoUrl            String?      @db.Text @map("logo_url")
-  presentationConfig Json?        @map("presentation_config")
 
   parceiroId         String?
   parceiro           User?        @relation(fields: [parceiroId], references: [id], onDelete: SetNull)
@@ -328,6 +325,27 @@ model HqSettings {
   presentationDefaults      Json?    @map("presentation_defaults")
 
   updatedAt                 DateTime @updatedAt
+}
+
+// ============================================================================
+// HUB DE APRESENTAÇÃO POR AMBIENTE PROVISIONADO (AMBIENTES NA PLATAFORMA)
+// ============================================================================
+
+model EnvironmentPresentationHub {
+  id                   String   @id @default(cuid())
+  envSlug              String   @unique @map("env_slug")
+  ativo                Boolean  @default(true)
+  whatsappNumero       String?  @map("whatsapp_numero")
+  whatsappMensagem     String?  @map("whatsapp_mensagem")
+  cpfTeste             String?  @map("cpf_teste")
+  pwaUrlOverride       String?  @map("pwa_url_override")
+  exibirAcessoPwaTeste Boolean  @default(false) @map("exibir_acesso_pwa_teste")
+  pwaTesteLabel        String?  @map("pwa_teste_label")
+  pwaTesteValor        String?  @map("pwa_teste_valor")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@index([ativo])
 }
 
 // ============================================================================

@@ -1,182 +1,148 @@
 import { headers } from "next/headers";
-import type { Prisma, PrismaClient } from "@prisma/client";
 import QRCode from "qrcode";
+import { listPlatformTenants, type PlatformTenant } from "@/lib/platform-api";
 import {
-  DEFAULT_PRESENTATION_ESPECIALIDADE,
+  formatTestCpfDisplay,
   getConfiguredPublicAppOrigin,
+  getDefaultEnvironmentPwaUrl,
+  isValidEnvironmentSlug,
   normalizeAppOrigin,
-  resolvePublicPresentationConfig,
-  sanitizePresentationSlug,
+  normalizeGlobalPresentationDefaults,
+  resolveEffectiveEnvironmentWhatsApp,
+  sanitizePresentationUrl,
   sanitizePublicLogoUrl,
-  type PublicPresentationDto,
+  sanitizePublicPrimaryColor,
+  type PublicEnvironmentPresentationDto,
 } from "@/lib/presentation";
 import { prisma } from "@/lib/prisma";
 
-type PrismaLike = PrismaClient | Prisma.TransactionClient;
-
-export type PublicPresentationLookupResult =
-  | { available: true; presentation: PublicPresentationDto }
+export type PublicEnvironmentPresentationLookupResult =
+  | { available: true; presentation: PublicEnvironmentPresentationDto }
   | { available: false };
 
 /**
- * Gera um `presentation_slug` único tratando acentos, espaços, nomes reservados e colisões (-2, -3...).
+ * Busca apenas o tenant público correspondente ao `envSlug` na plataforma via BFF server-side.
+ * Nunca propaga erros nem segredos da plataforma para rotas públicas.
  */
-export async function generateUniquePresentationSlug(
-  db: PrismaLike,
-  rawNameOrSlug: string,
-  excludeClinicId?: string
-): Promise<string> {
-  const baseSlug = sanitizePresentationSlug(rawNameOrSlug, "clinica");
-
-  const existing = await db.clinic.findMany({
-    where: {
-      presentationSlug: {
-        startsWith: baseSlug,
-      },
-      ...(excludeClinicId ? { id: { not: excludeClinicId } } : {}),
-    },
-    select: {
-      presentationSlug: true,
-    },
-  });
-
-  const taken = new Set(
-    existing
-      .map((item) => item.presentationSlug?.toLowerCase())
-      .filter((s): s is string => Boolean(s))
-  );
-
-  if (!taken.has(baseSlug)) {
-    return baseSlug;
-  }
-
-  for (let suffix = 2; suffix < 10_000; suffix++) {
-    const truncated = baseSlug.slice(0, 54).replace(/-+$/g, "");
-    const candidate = `${truncated}-${suffix}`;
-    if (!taken.has(candidate)) {
-      return candidate;
-    }
-  }
-
-  return `${baseSlug.slice(0, 48).replace(/-+$/g, "")}-${Date.now().toString(36)}`;
-}
-
-/**
- * Garante de forma idempotente que clínicas legadas ainda sem `presentationSlug`
- * recebam um slug único persistido automaticamente.
- */
-export async function ensureMissingPresentationSlugsForClinics<
-  T extends { id: string; name: string; presentationSlug: string | null },
->(clinics: T[]): Promise<T[]> {
-  const missing = clinics.filter((c) => !c.presentationSlug?.trim());
-  if (missing.length === 0) return clinics;
-
-  const assignedMap = new Map<string, string>();
-  for (const clinic of missing) {
-    const slug = await generateUniquePresentationSlug(
-      prisma,
-      clinic.name,
-      clinic.id
+async function findActivePlatformTenantBySlug(
+  envSlug: string
+): Promise<PlatformTenant | null> {
+  try {
+    const response = await listPlatformTenants();
+    const match = response.tenants.find(
+      (t) => t.slug.trim().toLowerCase() === envSlug
     );
-    await prisma.clinic.update({
-      where: { id: clinic.id },
-      data: { presentationSlug: slug },
-      select: { id: true },
-    });
-    assignedMap.set(clinic.id, slug);
+    if (!match) return null;
+    if (match.status !== "ativo") return null;
+    return match;
+  } catch (err) {
+    console.error(
+      "[presentation-server] Falha ao consultar ambiente na plataforma:",
+      err instanceof Error ? err.name : "Error"
+    );
+    return null;
   }
-
-  return clinics.map((clinic) => {
-    const assigned = assignedMap.get(clinic.id);
-    return assigned ? { ...clinic, presentationSlug: assigned } : clinic;
-  });
 }
 
 /**
- * Carrega apenas `presentationDefaults` da tabela `HqSettings` (blindagem LGPD/comercial:
- * nunca seleciona PIX, CNPJ, CPF ou alíquotas).
+ * DTO público estritamente filtrado para `/apresentacao/[slug]`, `/apresentacao/[slug]/telao`
+ * e `GET /api/public/presentation/[slug]`.
+ *
+ * BLINDAGEM LGPD / COMERCIAL / PLATAFORMA:
+ * - Exige que o ambiente exista na plataforma e esteja com status `"ativo"` (ambientes suspensos
+ *   ou removidos retornam `{ available: false }`).
+ * - Exige que o Hub do ambiente não esteja pausado (`ativo !== false`).
+ * - Jamais trafega `db_name`, URL do painel médico/prontuário, credenciais de painel, dados
+ *   comerciais do HQ, contratos, CNPJ, CPF real, e-mails, telefones privados ou segredos internos.
+ * - `pwaAcessoTeste` só é serializado quando `exibirAcessoPwaTeste === true` e houver valor preenchido.
  */
-async function fetchGlobalPresentationDefaultsRaw(): Promise<unknown> {
-  const settings = await prisma.hqSettings.findUnique({
-    where: { id: "default" },
-    select: {
-      presentationDefaults: true,
-    },
-  });
-  return settings?.presentationDefaults ?? null;
-}
-
-/**
- * DTO público estritamente filtrado para a rota institucional genérica (`/apresentacao` e `/apresentacao/telao`).
- */
-export async function getPublicInstitutionalPresentation(): Promise<PublicPresentationDto> {
-  const globalDefaultsRaw = await fetchGlobalPresentationDefaultsRaw();
-  const { config } = resolvePublicPresentationConfig(globalDefaultsRaw, null);
-
-  return {
-    mode: "institutional",
-    slug: null,
-    nome: "FRdoc",
-    especialidade: DEFAULT_PRESENTATION_ESPECIALIDADE,
-    logoUrl: null,
-    presentationConfig: {
-      ...config,
-      ativo: true,
-    },
-  };
-}
-
-/**
- * DTO público estritamente filtrado para `/apresentacao/[slug]` e `/apresentacao/[slug]/telao`.
- * BLINDAGEM LGPD / COMERCIAL:
- * - Seleciona EXCLUSIVAMENTE `name`, `presentationSlug`, `logoUrl` e `presentationConfig`.
- * - Jamais lê nem trafega valores de proposta, mensalidades, contratos, CNPJ/CPF real, e-mails,
- *   telefones privados ou notas comerciais.
- * - Quando inexistente ou `ativo === false`, retorna `{ available: false }` sem vazar metadados.
- */
-export async function getPublicClinicPresentationBySlug(
+export async function getPublicEnvironmentPresentationBySlug(
   rawSlug: string
-): Promise<PublicPresentationLookupResult> {
+): Promise<PublicEnvironmentPresentationLookupResult> {
   const normalizedSlug = (rawSlug ?? "").trim().toLowerCase();
-  if (!normalizedSlug || !/^[a-z0-9-]{1,80}$/.test(normalizedSlug)) {
+  if (!isValidEnvironmentSlug(normalizedSlug)) {
     return { available: false };
   }
 
-  const [clinic, globalDefaultsRaw] = await Promise.all([
-    prisma.clinic.findUnique({
-      where: { presentationSlug: normalizedSlug },
+  const [tenant, hubRecord, settings] = await Promise.all([
+    findActivePlatformTenantBySlug(normalizedSlug),
+    prisma.environmentPresentationHub.findUnique({
+      where: { envSlug: normalizedSlug },
       select: {
-        name: true,
-        presentationSlug: true,
-        logoUrl: true,
-        presentationConfig: true,
+        envSlug: true,
+        ativo: true,
+        whatsappNumero: true,
+        whatsappMensagem: true,
+        cpfTeste: true,
+        pwaUrlOverride: true,
+        exibirAcessoPwaTeste: true,
+        pwaTesteLabel: true,
+        pwaTesteValor: true,
       },
     }),
-    fetchGlobalPresentationDefaultsRaw(),
+    prisma.hqSettings.findUnique({
+      where: { id: "default" },
+      select: {
+        presentationDefaults: true,
+      },
+    }),
   ]);
 
-  if (!clinic || !clinic.presentationSlug) {
+  if (!tenant) {
     return { available: false };
   }
 
-  const { especialidade, config } = resolvePublicPresentationConfig(
-    globalDefaultsRaw,
-    clinic.presentationConfig
+  if (hubRecord && hubRecord.ativo === false) {
+    return { available: false };
+  }
+
+  const globalDefaults = normalizeGlobalPresentationDefaults(
+    settings?.presentationDefaults
   );
 
-  if (!config.ativo) {
-    return { available: false };
-  }
+  const defaultPwaUrl = getDefaultEnvironmentPwaUrl(normalizedSlug);
+  const resolvedPwaUrl = sanitizePresentationUrl(
+    hubRecord?.pwaUrlOverride,
+    defaultPwaUrl
+  );
+
+  const resolvedWhatsappNumero = resolveEffectiveEnvironmentWhatsApp(
+    normalizedSlug,
+    hubRecord?.whatsappNumero,
+    tenant.whatsapp
+  );
+
+  const resolvedWhatsappMensagem =
+    hubRecord?.whatsappMensagem?.trim() ||
+    globalDefaults.whatsapp_mensagem_padrao;
+
+  const resolvedCpfTeste = formatTestCpfDisplay(hubRecord?.cpfTeste);
+
+  const hasPwaTestAccess =
+    Boolean(hubRecord?.exibirAcessoPwaTeste) &&
+    Boolean(hubRecord?.pwaTesteValor?.trim());
+
+  const pwaAcessoTeste = hasPwaTestAccess
+    ? {
+        label:
+          hubRecord?.pwaTesteLabel?.trim() || "Acesso de degustação do PWA",
+        valor: hubRecord!.pwaTesteValor!.trim(),
+      }
+    : null;
 
   return {
     available: true,
     presentation: {
-      mode: "clinic",
-      slug: clinic.presentationSlug,
-      nome: clinic.name.trim(),
-      especialidade,
-      logoUrl: sanitizePublicLogoUrl(clinic.logoUrl),
-      presentationConfig: config,
+      slug: normalizedSlug,
+      nome: tenant.nome.trim() || normalizedSlug,
+      logoUrl: sanitizePublicLogoUrl(tenant.logo_url),
+      corPrimaria: sanitizePublicPrimaryColor(tenant.cor_primaria),
+      pwaUrl: resolvedPwaUrl,
+      whatsappNumero: resolvedWhatsappNumero,
+      whatsappMensagem: resolvedWhatsappMensagem,
+      cpfTeste: resolvedCpfTeste,
+      pwaAcessoTeste,
+      whatsappComercial: globalDefaults.whatsapp_comercial || null,
     },
   };
 }

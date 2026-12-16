@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { PresentationHubClient } from "@/components/PresentationHubClient";
 import { PresentationUnavailable } from "@/components/PresentationUnavailable";
-import { getPublicClinicPresentationBySlug } from "@/lib/presentation-server";
+import { getPublicEnvironmentPresentationBySlug } from "@/lib/presentation-server";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const result = await getPublicClinicPresentationBySlug(slug);
+  const result = await getPublicEnvironmentPresentationBySlug(slug);
 
   if (!result.available) {
     return {
@@ -22,18 +22,18 @@ export async function generateMetadata({
 
   return {
     title: `${result.presentation.nome} · Apresentação FRdoc`,
-    description: `Experiência interativa FRdoc preparada para ${result.presentation.nome}.`,
+    description: `Experiência mobile interativa preparada para ${result.presentation.nome}.`,
     robots: { index: false, follow: false },
   };
 }
 
-export default async function ClinicPresentationPage({
+export default async function EnvironmentPresentationPage({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const result = await getPublicClinicPresentationBySlug(slug);
+  const result = await getPublicEnvironmentPresentationBySlug(slug);
 
   if (!result.available) {
     return <PresentationUnavailable mode="hub" />;

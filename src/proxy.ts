@@ -36,10 +36,9 @@ function isAllowedPublicPresentationRoute(
     return true;
   }
 
-  // APIs públicas somente leitura (DTO estritamente filtrado LGPD)
+  // APIs públicas somente leitura (DTO estritamente filtrado LGPD — apenas por slug de ambiente)
   const upper = method.toUpperCase();
   if (upper === "GET" || upper === "HEAD") {
-    if (pathname === "/api/public/presentation") return true;
     if (/^\/api\/public\/presentation\/[^/]+$/.test(pathname)) return true;
   }
 
