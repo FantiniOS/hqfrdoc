@@ -14,6 +14,9 @@ const generateContractSchema = z.object({
   startDate: z.string().optional().nullable(),
   fidelityMonths: z.coerce.number().int().min(1).max(60).optional().nullable(),
   setupInstallments: z.coerce.number().int().min(1).max(12).optional().nullable(),
+  frdocPlusEnabled: z.boolean().optional(),
+  frdocPlusMonthlyCents: z.coerce.number().int().min(0).optional(),
+  frdocPlusSetupCents: z.coerce.number().int().min(0).optional(),
   reuseExisting: z.boolean().optional().default(false),
   statusMode: z.enum(["auto", "force_sent"]).optional(),
 });
@@ -87,6 +90,9 @@ export async function POST(request: Request) {
       startDate,
       fidelityMonths,
       setupInstallments,
+      frdocPlusEnabled,
+      frdocPlusMonthlyCents,
+      frdocPlusSetupCents,
       reuseExisting,
       statusMode,
     } = parsed.data;
@@ -96,6 +102,9 @@ export async function POST(request: Request) {
       startDate,
       fidelityMonths,
       setupInstallments,
+      frdocPlusEnabled,
+      frdocPlusMonthlyCents,
+      frdocPlusSetupCents,
       reuseExisting,
       statusMode: statusMode ?? (reuseExisting ? "auto" : "force_sent"),
     });

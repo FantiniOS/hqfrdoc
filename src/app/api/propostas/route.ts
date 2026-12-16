@@ -56,8 +56,13 @@ const createPropostaSchema = z.object({
     .max(500),
   modalidade: z.enum(["MENSAL", "ANUAL"]).optional(),
   clinicaFundadora: z.boolean().default(false),
+  setupPlanoFinal: z.coerce.number().int().min(0).optional().nullable(),
+  mensalidadePlanoFinal: z.coerce.number().int().min(0).optional().nullable(),
   setupFinal: z.coerce.number().int().min(0).optional().nullable(),
   mensalidadeFinal: z.coerce.number().int().min(0).optional().nullable(),
+  frdocPlusEnabled: z.boolean().default(false),
+  frdocPlusMonthlyCents: z.coerce.number().int().min(0).default(0),
+  frdocPlusSetupCents: z.coerce.number().int().min(0).default(0),
   formaPagamentoSetup: z
     .string()
     .trim()
@@ -341,19 +346,40 @@ export async function POST(request: Request) {
           ? FORMA_PAGAMENTO_SETUP_ABERTURA
           : data.formaPagamentoSetup;
 
-    // PARCEIRO sempre usa estritamente a tabela oficial vigente (sem overrides manuais)
+    const frdocPlusEnabled = Boolean(data.frdocPlusEnabled);
+    const frdocPlusMonthlyCents = frdocPlusEnabled
+      ? Math.max(0, Math.round(data.frdocPlusMonthlyCents))
+      : 0;
+    const frdocPlusSetupCents = frdocPlusEnabled
+      ? Math.max(0, Math.round(data.frdocPlusSetupCents))
+      : 0;
+
+    const setupBaseOverride = !isPartner
+      ? typeof data.setupPlanoFinal === "number"
+        ? data.setupPlanoFinal
+        : typeof data.setupFinal === "number"
+          ? Math.max(0, data.setupFinal - frdocPlusSetupCents)
+          : null
+      : null;
+
+    const mensalidadeBaseOverride = !isPartner
+      ? typeof data.mensalidadePlanoFinal === "number"
+        ? data.mensalidadePlanoFinal
+        : typeof data.mensalidadeFinal === "number"
+          ? Math.max(0, data.mensalidadeFinal - frdocPlusMonthlyCents)
+          : null
+      : null;
+
+    // PARCEIRO sempre usa estritamente a tabela oficial vigente para o plano base (sem overrides manuais no plano base)
     const calc = calcularPropostaFRdoc({
       quantidadeMedicos: data.quantidadeMedicos,
       modalidade,
       clinicaFundadora: condicaoAbertura,
-      setupFinalOverrideCents:
-        !isPartner && typeof data.setupFinal === "number"
-          ? data.setupFinal
-          : null,
-      mensalidadeFinalOverrideCents:
-        !isPartner && typeof data.mensalidadeFinal === "number"
-          ? data.mensalidadeFinal
-          : null,
+      setupFinalOverrideCents: setupBaseOverride,
+      mensalidadeFinalOverrideCents: mensalidadeBaseOverride,
+      frdocPlusEnabled,
+      frdocPlusMonthlyCents,
+      frdocPlusSetupCents,
       servicosOpcionais: opcionaisLimpos,
     });
 
@@ -390,6 +416,9 @@ export async function POST(request: Request) {
             setupFinal: calc.setupFinalCents,
             mensalidadeBase: calc.mensalidadeBaseCents,
             mensalidadeFinal: calc.mensalidadeFinalCents,
+            frdocPlusEnabled: calc.frdocPlusEnabled,
+            frdocPlusMonthlyCents: calc.frdocPlusMonthlyCents,
+            frdocPlusSetupCents: calc.frdocPlusSetupCents,
             formaPagamentoSetup: formaPagamentoResolvida,
             diaVencimento: data.diaVencimento,
             servicosOpcionais: opcionaisLimpos as unknown as Prisma.InputJsonValue,

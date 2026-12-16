@@ -34,6 +34,9 @@ export default async function NovaPropostaPage({
       activeDoctors: true,
       isFounder: true,
       dueDay: true,
+      frdocPlusEnabled: true,
+      frdocPlusMonthlyCents: true,
+      frdocPlusSetupCents: true,
     },
   });
 

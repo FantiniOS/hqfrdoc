@@ -52,8 +52,13 @@ const patchPropostaSchema = z.object({
   quantidadeMedicos: z.coerce.number().int().min(1).max(500).optional(),
   modalidade: z.enum(["MENSAL", "ANUAL"]).optional(),
   clinicaFundadora: z.boolean().optional(),
+  setupPlanoFinal: z.coerce.number().int().min(0).optional().nullable(),
+  mensalidadePlanoFinal: z.coerce.number().int().min(0).optional().nullable(),
   setupFinal: z.coerce.number().int().min(0).optional().nullable(),
   mensalidadeFinal: z.coerce.number().int().min(0).optional().nullable(),
+  frdocPlusEnabled: z.boolean().optional(),
+  frdocPlusMonthlyCents: z.coerce.number().int().min(0).optional(),
+  frdocPlusSetupCents: z.coerce.number().int().min(0).optional(),
   formaPagamentoSetup: z.string().trim().min(1).max(120).optional(),
   diaVencimento: z.coerce.number().int().min(1).max(28).optional(),
   servicosOpcionais: z.array(servicoOpcionalSchema).optional(),
@@ -222,13 +227,75 @@ export async function PATCH(
       ? enforceCatalogPricesForPartner(rawNextOpcionais)
       : rawNextOpcionais;
 
-    const pricingChanged =
+    const nextFrdocPlusEnabled =
+      data.frdocPlusEnabled !== undefined
+        ? Boolean(data.frdocPlusEnabled)
+        : existing.frdocPlusEnabled;
+    const nextFrdocPlusMonthlyCents = nextFrdocPlusEnabled
+      ? Math.max(
+          0,
+          Math.round(
+            data.frdocPlusMonthlyCents ?? existing.frdocPlusMonthlyCents
+          )
+        )
+      : 0;
+    const nextFrdocPlusSetupCents = nextFrdocPlusEnabled
+      ? Math.max(
+          0,
+          Math.round(data.frdocPlusSetupCents ?? existing.frdocPlusSetupCents)
+        )
+      : 0;
+
+    const basePlanParamsChanged =
       data.quantidadeMedicos !== undefined ||
       data.modalidade !== undefined ||
       data.clinicaFundadora !== undefined ||
+      data.formaPagamentoSetup !== undefined;
+
+    const pricingChanged =
+      basePlanParamsChanged ||
+      data.setupPlanoFinal !== undefined ||
+      data.mensalidadePlanoFinal !== undefined ||
       data.setupFinal !== undefined ||
       data.mensalidadeFinal !== undefined ||
-      data.formaPagamentoSetup !== undefined;
+      data.frdocPlusEnabled !== undefined ||
+      data.frdocPlusMonthlyCents !== undefined ||
+      data.frdocPlusSetupCents !== undefined;
+
+    const existingBaseSetupCents = Math.max(
+      0,
+      existing.setupFinal -
+        (existing.frdocPlusEnabled ? existing.frdocPlusSetupCents : 0)
+    );
+    const existingBaseMensalidadeCents = Math.max(
+      0,
+      existing.mensalidadeFinal -
+        (existing.frdocPlusEnabled ? existing.frdocPlusMonthlyCents : 0)
+    );
+
+    const setupBaseOverride = !isPartner
+      ? data.setupPlanoFinal !== undefined
+        ? data.setupPlanoFinal
+        : data.setupFinal !== undefined
+          ? data.setupFinal === null
+            ? null
+            : Math.max(0, data.setupFinal - nextFrdocPlusSetupCents)
+          : !basePlanParamsChanged
+            ? existingBaseSetupCents
+            : null
+      : null;
+
+    const mensalidadeBaseOverride = !isPartner
+      ? data.mensalidadePlanoFinal !== undefined
+        ? data.mensalidadePlanoFinal
+        : data.mensalidadeFinal !== undefined
+          ? data.mensalidadeFinal === null
+            ? null
+            : Math.max(0, data.mensalidadeFinal - nextFrdocPlusMonthlyCents)
+          : !basePlanParamsChanged
+            ? existingBaseMensalidadeCents
+            : null
+      : null;
 
     const nextFormaResolvida =
       nextModalidade === "ANUAL"
@@ -239,18 +306,17 @@ export async function PATCH(
           ? FORMA_PAGAMENTO_SETUP_ABERTURA
           : nextFormaRaw;
 
-    // PARCEIRO sempre aplica tabela oficial sem overrides manuais
+    // PARCEIRO sempre aplica tabela oficial para o plano base sem overrides manuais
     const calc = pricingChanged
       ? calcularPropostaFRdoc({
           quantidadeMedicos: nextMedicos,
           modalidade: nextModalidade,
           clinicaFundadora: nextFundadora,
-          setupFinalOverrideCents:
-            !isPartner && data.setupFinal !== undefined ? data.setupFinal : null,
-          mensalidadeFinalOverrideCents:
-            !isPartner && data.mensalidadeFinal !== undefined
-              ? data.mensalidadeFinal
-              : null,
+          setupFinalOverrideCents: setupBaseOverride,
+          mensalidadeFinalOverrideCents: mensalidadeBaseOverride,
+          frdocPlusEnabled: nextFrdocPlusEnabled,
+          frdocPlusMonthlyCents: nextFrdocPlusMonthlyCents,
+          frdocPlusSetupCents: nextFrdocPlusSetupCents,
           servicosOpcionais: nextOpcionais,
         })
       : null;
@@ -326,6 +392,15 @@ export async function PATCH(
         mensalidadeFinal: calc
           ? calc.mensalidadeFinalCents
           : existing.mensalidadeFinal,
+        frdocPlusEnabled: calc
+          ? calc.frdocPlusEnabled
+          : existing.frdocPlusEnabled,
+        frdocPlusMonthlyCents: calc
+          ? calc.frdocPlusMonthlyCents
+          : existing.frdocPlusMonthlyCents,
+        frdocPlusSetupCents: calc
+          ? calc.frdocPlusSetupCents
+          : existing.frdocPlusSetupCents,
         formaPagamentoSetup: pricingChanged
           ? nextFormaResolvida
           : existing.formaPagamentoSetup,

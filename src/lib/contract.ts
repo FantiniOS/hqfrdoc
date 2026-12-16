@@ -152,6 +152,9 @@ export interface ContractClinicInput {
   setupFeeCents: number;
   setupInstallments: number | null;
   monthlyFeeCents: number;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
   dueDay: number;
   startDate: Date | string;
   contractStartDate: Date | string | null;
@@ -176,6 +179,9 @@ export interface ContractGenerationSummary {
   planSnapshot: string;
   monthlyFeeSnapshot: number;
   setupFeeSnapshot: number;
+  frdocPlusEnabledSnapshot?: boolean;
+  frdocPlusMonthlySnapshot?: number;
+  frdocPlusSetupSnapshot?: number;
   setupInstallments: number;
   fidelityMonths: number;
   startDate: string;
@@ -196,6 +202,9 @@ export interface ContractProposalContext {
   setupFinalCents: number;
   mensalidadeBaseCents: number;
   mensalidadeFinalCents: number;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
   formaPagamentoSetup: string;
   clinicaFundadora: boolean;
   responsavelCargo?: string | null;
@@ -314,6 +323,41 @@ export function buildContractPayload(
       ? `${planMeta.label} (${planRangeText}) — Anual (12m)`
       : `${planMeta.label} (${planRangeText})`;
   const setupInstallments = Math.max(1, Math.trunc(clinic.setupInstallments ?? 1));
+  const frdocPlusEnabled = Boolean(clinic.frdocPlusEnabled);
+  const frdocPlusMonthlyCents = frdocPlusEnabled
+    ? Math.max(0, Math.round(clinic.frdocPlusMonthlyCents ?? 0))
+    : 0;
+  const frdocPlusSetupCents = frdocPlusEnabled
+    ? Math.max(0, Math.round(clinic.frdocPlusSetupCents ?? 0))
+    : 0;
+  const baseMonthlyFeeCents = Math.max(
+    0,
+    clinic.monthlyFeeCents - frdocPlusMonthlyCents
+  );
+  const baseSetupFeeCents = Math.max(
+    0,
+    clinic.setupFeeCents - frdocPlusSetupCents
+  );
+
+  const proposalBaseSetupFinalCents = proposalContext
+    ? Math.max(
+        0,
+        proposalContext.setupFinalCents -
+          (proposalContext.frdocPlusEnabled
+            ? (proposalContext.frdocPlusSetupCents ?? 0)
+            : 0)
+      )
+    : 0;
+  const proposalBaseMensalidadeFinalCents = proposalContext
+    ? Math.max(
+        0,
+        proposalContext.mensalidadeFinalCents -
+          (proposalContext.frdocPlusEnabled
+            ? (proposalContext.frdocPlusMonthlyCents ?? 0)
+            : 0)
+      )
+    : 0;
+
   const penaltyPct = settings.defaultFidelityPenaltyPct ?? 30;
   const suspensionDays = settings.defaultSuspensionDays || 15;
   const court = settings.contractCourt?.trim() || "Contagem/MG";
@@ -423,6 +467,12 @@ export function buildContractPayload(
     `1.1. O presente contrato tem por objeto o licenciamento temporário, não exclusivo e intransferível de uso do software de gestão médica FRdoc 2.0, disponibilizado no modelo SaaS (Software as a Service) no endereço dedicado ${v.CLINICA_SUBDOMINIO}, acompanhado de serviços de hospedagem, manutenção corretiva e suporte técnico.`,
     `1.2. Ambiente Exclusivo: A CONTRATADA disponibilizará à CONTRATANTE ambiente computacional isolado (servidor virtual dedicado e banco de dados exclusivo hospedados em território nacional), sem compartilhamento de base de dados com outras clínicas clientes.`,
     `1.3. O presente contrato não implica venda, cessão ou transferência de código-fonte, propriedade intelectual ou titularidade sobre o software ou infraestrutura.`,
+    ...(frdocPlusEnabled
+      ? [
+          `1.4. Módulo Adicional FRdoc Plus (Recepção Clínica e Triagem via WhatsApp Oficial — Meta Cloud API): Integram o escopo deste contrato as funcionalidades do módulo adicional FRdoc Plus voltadas à recepção clínica, triagem automatizada e organização de atendimentos pelo canal oficial do WhatsApp Business (Meta Cloud API).`,
+          `1.5. Ativação Assistida e Tarifas da Meta Cloud API: A ativação técnica e a vinculação das credenciais oficiais da conta WhatsApp Business / Meta Cloud API ocorrerão em etapa assistida conduzida em conjunto com a CONTRATANTE após a contratação. Respostas iniciadas pelo paciente dentro da janela de 24 (vinte e quatro) horas são isentas de tarifas de conversação da Meta; eventuais tarifas de mensageria ativa ou disparo de templates cobradas pela Meta Platforms fora da janela de 24h são de responsabilidade direta e exclusiva da CONTRATANTE junto à Meta.`,
+        ]
+      : []),
     ``,
     `CLÁUSULA 2ª — DOS PLANOS DE USO E ENQUADRAMENTO`,
     `2.1. O licenciamento é enquadrado conforme a quantidade de profissionais médicos ativos cadastrados no sistema: Solo (1 médico ativo), Essencial (2 a 3 médicos ativos), Pro (4 a 7 médicos ativos), Prime (8 a 15 médicos ativos) ou Enterprise (acima de 15 médicos ativos). Todos os planos incluem ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente.`,
@@ -475,6 +525,14 @@ export function buildContractPayload(
     `• Valor da Mensalidade: ${v.VALOR_MENSAL_FORMATADO}`,
     `• Dia de Vencimento: Todo dia ${v.DIA_VENCIMENTO} de cada mês`,
     `• Taxa de Implantação (Setup): ${v.VALOR_SETUP_FORMATADO} (${v.PARCELAMENTO_SETUP})`,
+    ...(frdocPlusEnabled
+      ? [
+          `• Módulo Adicional FRdoc Plus: Incluso — Recepção Clínica e Triagem via WhatsApp Oficial (Meta Cloud API)`,
+          `• Composição da Mensalidade: Plano Base (${v.FAIXA_PLANO}) ${formatBRL(baseMonthlyFeeCents)}/mês + Módulo FRdoc Plus ${formatBRL(frdocPlusMonthlyCents)}/mês = Total ${v.VALOR_MENSAL_FORMATADO}/mês`,
+          `• Composição da Implantação (Setup): Plano Base ${formatBRL(baseSetupFeeCents)} + Módulo FRdoc Plus ${formatBRL(frdocPlusSetupCents)} = Total ${v.VALOR_SETUP_FORMATADO}`,
+          `• Tarifas Meta Cloud API (FRdoc Plus): Respostas na janela de 24h isentas; eventuais tarifas de mensageria ativa/templates cobradas pela Meta são de responsabilidade direta da CONTRATANTE junto à Meta`,
+        ]
+      : []),
     `• Prazo de Fidelidade: ${v.MESES_FIDELIDADE} meses (${v.DATA_INICIO} a ${v.DATA_FIM_FIDELIDADE})`,
     `• Multa por Rescisão Antecipada: ${v.PERCENTUAL_MULTA_FIDELIDADE}% sobre as mensalidades restantes`,
     `• Infraestrutura Alocada: Ambiente Isolado — ${v.INFRA_DESCRICAO}`,
@@ -485,14 +543,13 @@ export function buildContractPayload(
             ? `• Modalidade de Cobrança: Plano Anual (12 meses) — ${formatBRL(clinic.monthlyFeeCents * 12)}/ano (12x ${v.VALOR_MENSAL_FORMATADO} · ${proposalContext.formaPagamentoSetup})`
             : `• Modalidade de Cobrança: Mensal (${proposalContext.formaPagamentoSetup})`,
           ...(proposalContext.setupTabelaCents > 0 &&
-          proposalContext.setupFinalCents < proposalContext.setupTabelaCents
+          proposalBaseSetupFinalCents < proposalContext.setupTabelaCents
             ? [
                 `• Desconto Comercial (Setup): ${formatBRL(
-                  proposalContext.setupTabelaCents -
-                    proposalContext.setupFinalCents
+                  proposalContext.setupTabelaCents - proposalBaseSetupFinalCents
                 )} (${Math.round(
                   ((proposalContext.setupTabelaCents -
-                    proposalContext.setupFinalCents) /
+                    proposalBaseSetupFinalCents) /
                     proposalContext.setupTabelaCents) *
                     100
                 )}% OFF sobre tabela de ${formatBRL(
@@ -501,15 +558,15 @@ export function buildContractPayload(
               ]
             : []),
           ...(proposalContext.mensalidadeBaseCents > 0 &&
-          proposalContext.mensalidadeFinalCents <
+          proposalBaseMensalidadeFinalCents <
             proposalContext.mensalidadeBaseCents
             ? [
                 `• Desconto Comercial (Mensalidade): ${formatBRL(
                   proposalContext.mensalidadeBaseCents -
-                    proposalContext.mensalidadeFinalCents
+                    proposalBaseMensalidadeFinalCents
                 )}/mês (${Math.round(
                   ((proposalContext.mensalidadeBaseCents -
-                    proposalContext.mensalidadeFinalCents) /
+                    proposalBaseMensalidadeFinalCents) /
                     proposalContext.mensalidadeBaseCents) *
                     100
                 )}% OFF sobre base de ${formatBRL(
@@ -560,6 +617,9 @@ export function buildContractPayload(
     planSnapshot: planLabel,
     monthlyFeeSnapshot: clinic.monthlyFeeCents,
     setupFeeSnapshot: clinic.setupFeeCents,
+    frdocPlusEnabledSnapshot: frdocPlusEnabled,
+    frdocPlusMonthlySnapshot: frdocPlusMonthlyCents,
+    frdocPlusSetupSnapshot: frdocPlusSetupCents,
     setupInstallments,
     isFounderSnapshot: clinic.isFounder,
     dueDaySnapshot: clinic.dueDay,

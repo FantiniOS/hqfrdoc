@@ -69,6 +69,9 @@ const adminClinicPayloadSchema = z.object({
   setupFeeCents: z.coerce.number().int().min(0),
   setupInstallments: optionalPositiveInt.optional(),
   monthlyFeeCents: z.coerce.number().int().min(0),
+  frdocPlusEnabled: z.boolean().default(false),
+  frdocPlusMonthlyCents: z.coerce.number().int().min(0).default(0),
+  frdocPlusSetupCents: z.coerce.number().int().min(0).default(0),
   dueDay: z.coerce
     .number()
     .int()
@@ -333,6 +336,14 @@ export async function POST(request: Request) {
       }
     }
 
+    const frdocPlusEnabled = Boolean(data.frdocPlusEnabled);
+    const frdocPlusMonthlyCents = frdocPlusEnabled
+      ? Math.max(0, Math.round(data.frdocPlusMonthlyCents))
+      : 0;
+    const frdocPlusSetupCents = frdocPlusEnabled
+      ? Math.max(0, Math.round(data.frdocPlusSetupCents))
+      : 0;
+
     const clinicCreateData = {
       name: data.name,
       legalName: data.legalName?.trim() || null,
@@ -352,6 +363,9 @@ export async function POST(request: Request) {
       setupFeeCents: data.setupFeeCents,
       setupInstallments: data.setupInstallments ?? null,
       monthlyFeeCents: data.monthlyFeeCents,
+      frdocPlusEnabled,
+      frdocPlusMonthlyCents,
+      frdocPlusSetupCents,
       dueDay: data.dueDay,
       startDate,
       nextAdjustmentDate,

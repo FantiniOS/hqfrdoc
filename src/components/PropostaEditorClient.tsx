@@ -44,6 +44,7 @@ import {
   FORMA_PAGAMENTO_SETUP_ABERTURA,
   FORMAS_PAGAMENTO_SETUP_ANUAL,
   FORMAS_PAGAMENTO_SETUP_MENSAL,
+  FRDOC_PLUS_META,
   GARANTIA_COMERCIAL_15_DIAS,
   inferModalidadeCobranca,
   isLegacyFundadoraDescontoParcial,
@@ -66,6 +67,9 @@ export interface ClinicOptionItem {
   activeDoctors: number;
   isFounder: boolean;
   dueDay: number;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
 }
 
 export interface InitialPropostaData {
@@ -88,6 +92,9 @@ export interface InitialPropostaData {
   setupFinal: number;
   mensalidadeBase: number;
   mensalidadeFinal: number;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
   formaPagamentoSetup: string;
   diaVencimento: number;
   servicosOpcionais: ServicoOpcionalItem[];
@@ -242,6 +249,47 @@ export function PropostaEditorClient({
     [initialMedicos, initialModalidade, initialCondicaoAbertura]
   );
 
+  const initialFrdocPlusEnabled =
+    initialProposta?.frdocPlusEnabled ??
+    preselectedClinic?.frdocPlusEnabled ??
+    false;
+  const initialFrdocPlusMonthlyCents = initialFrdocPlusEnabled
+    ? Math.max(
+        0,
+        initialProposta?.frdocPlusMonthlyCents ??
+          preselectedClinic?.frdocPlusMonthlyCents ??
+          0
+      )
+    : 0;
+  const initialFrdocPlusSetupCents = initialFrdocPlusEnabled
+    ? Math.max(
+        0,
+        initialProposta?.frdocPlusSetupCents ??
+          preselectedClinic?.frdocPlusSetupCents ??
+          0
+      )
+    : 0;
+
+  const initialBaseSetupCents = initialProposta
+    ? Math.max(
+        0,
+        initialProposta.setupFinal -
+          (initialProposta.frdocPlusEnabled
+            ? (initialProposta.frdocPlusSetupCents ?? 0)
+            : 0)
+      )
+    : initialAutoCalc.setupPlanoFinalCents;
+
+  const initialBaseMensalidadeCents = initialProposta
+    ? Math.max(
+        0,
+        initialProposta.mensalidadeFinal -
+          (initialProposta.frdocPlusEnabled
+            ? (initialProposta.frdocPlusMonthlyCents ?? 0)
+            : 0)
+      )
+    : initialAutoCalc.mensalidadePlanoFinalCents;
+
   const [quantidadeMedicos, setQuantidadeMedicos] = useState(initialMedicos);
   const [modalidade, setModalidade] =
     useState<ModalidadeCobranca>(initialModalidade);
@@ -249,20 +297,30 @@ export function PropostaEditorClient({
     initialCondicaoAbertura
   );
 
+  const [frdocPlusEnabled, setFrdocPlusEnabled] = useState(
+    initialFrdocPlusEnabled
+  );
+  const [frdocPlusMonthlyInput, setFrdocPlusMonthlyInput] = useState(() =>
+    centsToReaisString(initialFrdocPlusMonthlyCents)
+  );
+  const [frdocPlusSetupInput, setFrdocPlusSetupInput] = useState(() =>
+    centsToReaisString(initialFrdocPlusSetupCents)
+  );
+
   const [setupManual, setSetupManual] = useState(
     initialProposta
-      ? initialProposta.setupFinal !== initialAutoCalc.setupFinalCents
+      ? initialBaseSetupCents !== initialAutoCalc.setupPlanoFinalCents
       : false
   );
   const [mensalidadeManual, setMensalidadeManual] = useState(
     initialProposta
-      ? initialProposta.mensalidadeFinal !==
-        initialAutoCalc.mensalidadeFinalCents
+      ? initialBaseMensalidadeCents !==
+        initialAutoCalc.mensalidadePlanoFinalCents
       : false
   );
 
   const [setupInput, setSetupInput] = useState(() => {
-    const val = initialProposta?.setupFinal ?? initialAutoCalc.setupFinalCents;
+    const val = initialBaseSetupCents;
     const isEnterpriseSobConsulta =
       initialAutoCalc.isEnterprise &&
       initialModalidade === "MENSAL" &&
@@ -272,9 +330,7 @@ export function PropostaEditorClient({
   });
 
   const [mensalidadeInput, setMensalidadeInput] = useState(() => {
-    const val =
-      initialProposta?.mensalidadeFinal ??
-      initialAutoCalc.mensalidadeFinalCents;
+    const val = initialBaseMensalidadeCents;
     const isEnterpriseSobConsulta = initialAutoCalc.isEnterprise && val === 0;
     return formatPriceInputForCalc(val, isEnterpriseSobConsulta);
   });
@@ -315,7 +371,7 @@ export function PropostaEditorClient({
   const [copiedContractLink, setCopiedContractLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Sincroniza inputs de preço quando quantidade de médicos, modalidade ou condição Abertura mudar (se não estiver em override manual)
+  // Sincroniza inputs de preço do plano base quando quantidade de médicos, modalidade ou condição Abertura mudar (sem tocar nos valores do FRdoc Plus)
   useEffect(() => {
     const auto = calcularPropostaFRdoc({
       quantidadeMedicos,
@@ -324,13 +380,13 @@ export function PropostaEditorClient({
     });
     if (!setupManual) {
       setSetupInput(
-        formatPriceInputForCalc(auto.setupFinalCents, auto.setupSobConsulta)
+        formatPriceInputForCalc(auto.setupPlanoFinalCents, auto.setupSobConsulta)
       );
     }
     if (!mensalidadeManual) {
       setMensalidadeInput(
         formatPriceInputForCalc(
-          auto.mensalidadeFinalCents,
+          auto.mensalidadePlanoFinalCents,
           auto.mensalidadeSobConsulta
         )
       );
@@ -371,6 +427,16 @@ export function PropostaEditorClient({
     return list;
   }, [opcionaisState, isPartner]);
 
+  const parsedFrdocPlusMonthlyCents = useMemo(
+    () => (frdocPlusEnabled ? parseBRLToCents(frdocPlusMonthlyInput) : 0),
+    [frdocPlusEnabled, frdocPlusMonthlyInput]
+  );
+
+  const parsedFrdocPlusSetupCents = useMemo(
+    () => (frdocPlusEnabled ? parseBRLToCents(frdocPlusSetupInput) : 0),
+    [frdocPlusEnabled, frdocPlusSetupInput]
+  );
+
   const calc = useMemo(
     () =>
       calcularPropostaFRdoc({
@@ -389,6 +455,9 @@ export function PropostaEditorClient({
               ? 0
               : parseBRLToCents(mensalidadeInput)
             : null,
+        frdocPlusEnabled,
+        frdocPlusMonthlyCents: parsedFrdocPlusMonthlyCents,
+        frdocPlusSetupCents: parsedFrdocPlusSetupCents,
         servicosOpcionais: servicosOpcionaisSelecionados,
       }),
     [
@@ -400,6 +469,9 @@ export function PropostaEditorClient({
       setupInput,
       mensalidadeManual,
       mensalidadeInput,
+      frdocPlusEnabled,
+      parsedFrdocPlusMonthlyCents,
+      parsedFrdocPlusSetupCents,
       servicosOpcionaisSelecionados,
     ]
   );
@@ -411,21 +483,21 @@ export function PropostaEditorClient({
           isLegacyFundadoraDescontoParcial(
             condicaoAbertura,
             initialProposta.setupTabela,
-            calc.setupFinalCents
+            calc.setupPlanoFinalCents
           )
       ),
-    [initialProposta, condicaoAbertura, calc.setupFinalCents]
+    [initialProposta, condicaoAbertura, calc.setupPlanoFinalCents]
   );
 
   const paymentOptionsForMode = useMemo<string[]>(() => {
     if (modalidade === "ANUAL") {
       return [...FORMAS_PAGAMENTO_SETUP_ANUAL];
     }
-    if (condicaoAbertura && calc.setupFinalCents === 0) {
+    if (condicaoAbertura && calc.setupPlanoFinalCents === 0) {
       return [FORMA_PAGAMENTO_SETUP_ABERTURA, ...FORMAS_PAGAMENTO_SETUP_MENSAL];
     }
     return [...FORMAS_PAGAMENTO_SETUP_MENSAL];
-  }, [modalidade, condicaoAbertura, calc.setupFinalCents]);
+  }, [modalidade, condicaoAbertura, calc.setupPlanoFinalCents]);
 
   const validadeDate = useMemo(
     () => computeValidadeDate(parseDateInputToUTC(dataEmissao), validadeDias),
@@ -462,6 +534,14 @@ export function PropostaEditorClient({
       clinic.isFounder
         ? FORMA_PAGAMENTO_SETUP_ABERTURA
         : FORMAS_PAGAMENTO_SETUP_MENSAL[0]
+    );
+    const plusOn = Boolean(clinic.frdocPlusEnabled);
+    setFrdocPlusEnabled(plusOn);
+    setFrdocPlusMonthlyInput(
+      centsToReaisString(plusOn ? (clinic.frdocPlusMonthlyCents ?? 0) : 0)
+    );
+    setFrdocPlusSetupInput(
+      centsToReaisString(plusOn ? (clinic.frdocPlusSetupCents ?? 0) : 0)
     );
   }
 
@@ -603,8 +683,13 @@ export function PropostaEditorClient({
         quantidadeMedicos: calc.quantidadeMedicos,
         modalidade,
         clinicaFundadora: modalidade === "MENSAL" && condicaoAbertura,
+        setupPlanoFinal: calc.setupPlanoFinalCents,
+        mensalidadePlanoFinal: calc.mensalidadePlanoFinalCents,
         setupFinal: calc.setupFinalCents,
         mensalidadeFinal: calc.mensalidadeFinalCents,
+        frdocPlusEnabled: calc.frdocPlusEnabled,
+        frdocPlusMonthlyCents: calc.frdocPlusMonthlyCents,
+        frdocPlusSetupCents: calc.frdocPlusSetupCents,
         formaPagamentoSetup:
           formaPagamentoSetup.trim() ||
           (modalidade === "ANUAL"
@@ -678,6 +763,9 @@ export function PropostaEditorClient({
       setupTabela: calc.setupTabelaCents,
       setupFinal: calc.setupFinalCents,
       mensalidadeFinal: calc.mensalidadeFinalCents,
+      frdocPlusEnabled: calc.frdocPlusEnabled,
+      frdocPlusMonthlyCents: calc.frdocPlusMonthlyCents,
+      frdocPlusSetupCents: calc.frdocPlusSetupCents,
       formaPagamentoSetup,
       diaVencimento,
       dataEmissao: parseDateInputToUTC(dataEmissao),
@@ -1333,7 +1421,7 @@ export function PropostaEditorClient({
                     aria-label="Implantação / Setup (Tabela oficial)"
                     className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A]"
                   >
-                    {calc.resumoFormatado.setupFinal}
+                    {calc.resumoFormatado.setupPlanoFinal}
                   </div>
                 ) : (
                   <input
@@ -1370,7 +1458,7 @@ export function PropostaEditorClient({
                     aria-label="Mensalidade Cheia (Tabela oficial)"
                     className="w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 font-mono-num text-sm font-semibold text-[#059669]"
                   >
-                    {calc.resumoFormatado.mensalidadeFinal}
+                    {calc.resumoFormatado.mensalidadePlanoFinal}
                   </div>
                 ) : (
                   <input
@@ -1515,6 +1603,97 @@ export function PropostaEditorClient({
                 </p>
               </div>
             </div>
+          </section>
+
+          {/* Card Adicional: Módulo FRdoc Plus (Recepção & Triagem WhatsApp Oficial) */}
+          <section
+            className={`rounded-xl border bg-white p-5 transition ${
+              frdocPlusEnabled
+                ? "border-emerald-300 ring-1 ring-emerald-500/15"
+                : "border-[#E2E8F0]"
+            }`}
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-semibold text-[#0F172A]">
+                    {FRDOC_PLUS_META.titulo}
+                  </h2>
+                  {frdocPlusEnabled && (
+                    <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#059669]">
+                      Ativo na proposta
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-[#64748B]">
+                  {FRDOC_PLUS_META.escopoResumo}
+                </p>
+              </div>
+
+              <label className="inline-flex shrink-0 cursor-pointer items-center gap-2.5 self-start sm:self-center">
+                <span className="text-xs font-medium text-[#0F172A]">
+                  Incluir FRdoc Plus nesta proposta
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={frdocPlusEnabled}
+                  aria-label="Incluir FRdoc Plus nesta proposta"
+                  onClick={() => setFrdocPlusEnabled((prev) => !prev)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                    frdocPlusEnabled ? "bg-[#059669]" : "bg-slate-200"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      frdocPlusEnabled ? "translate-x-6" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </label>
+            </div>
+
+            {frdocPlusEnabled && (
+              <div className="mt-4 space-y-3 border-t border-[#E2E8F0] pt-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
+                      <span>Mensalidade FRdoc Plus (R$)</span>
+                      <span className="text-[10px] text-[#64748B]">
+                        Valor livre (aceita R$ 0,00)
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      value={frdocPlusMonthlyInput}
+                      onChange={(e) => setFrdocPlusMonthlyInput(e.target.value)}
+                      placeholder="0,00"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#059669] placeholder-slate-400 outline-none focus:border-[#059669]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 flex items-center justify-between text-xs font-medium text-[#0F172A]">
+                      <span>Setup / Implantação FRdoc Plus (R$)</span>
+                      <span className="text-[10px] text-[#64748B]">
+                        Padrão 0,00 · editável
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      value={frdocPlusSetupInput}
+                      onChange={(e) => setFrdocPlusSetupInput(e.target.value)}
+                      placeholder="0,00"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-[#64748B]">
+                  {FRDOC_PLUS_META.notaMetaCurta}
+                </p>
+              </div>
+            )}
           </section>
 
           {/* Card 3: Serviços Opcionais Sob Demanda */}
@@ -1717,6 +1896,25 @@ export function PropostaEditorClient({
                   </span>
                 </div>
 
+                {calc.frdocPlusEnabled && (
+                  <div className="space-y-0.5 rounded-md border border-slate-200/80 bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] text-[#64748B]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>Plano Base ({calc.faixaLabel})</span>
+                      <span className="font-mono-num font-medium text-[#0F172A]">
+                        {calc.setupPlanoFinalCents === 0 && calc.setupIsento
+                          ? "R$ 0,00 (Isento)"
+                          : calc.resumoFormatado.setupPlanoFinal}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>Módulo FRdoc Plus</span>
+                      <span className="font-mono-num font-medium text-[#0F172A]">
+                        {calc.resumoFormatado.frdocPlusSetup}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {modalidade === "ANUAL" && calc.setupFinalCents === 0 && (
                   <p className="text-[11px] font-medium text-[#059669]">
                     Setup isento no Plano Anual (12 meses)
@@ -1751,10 +1949,9 @@ export function PropostaEditorClient({
                     </p>
                   )}
 
-                {modalidade === "MENSAL" &&
-                  !condicaoAbertura &&
-                  !calc.setupSobConsulta &&
-                  calc.setupFinalCents > 0 && (
+                {!calc.setupSobConsulta &&
+                  calc.setupFinalCents > 0 &&
+                  (modalidade === "MENSAL" && !condicaoAbertura ? (
                     <p className="text-[11px] text-[#64748B]">
                       Parcelável em até 3x de{" "}
                       <strong className="font-mono-num text-[#0F172A]">
@@ -1762,7 +1959,14 @@ export function PropostaEditorClient({
                       </strong>{" "}
                       · {formaPagamentoSetup}
                     </p>
-                  )}
+                  ) : (
+                    calc.frdocPlusEnabled &&
+                    calc.frdocPlusSetupCents > 0 && (
+                      <p className="text-[11px] text-[#059669]">
+                        Plano Base isento · Setup referente ao Módulo FRdoc Plus
+                      </p>
+                    )
+                  ))}
               </div>
 
               {/* Mensalidade / Anual */}
@@ -1771,7 +1975,9 @@ export function PropostaEditorClient({
                   <span className="font-medium text-emerald-900">
                     {modalidade === "ANUAL"
                       ? "Plano Anual (12x)"
-                      : "Mensalidade (Cheia)"}
+                      : calc.frdocPlusEnabled
+                        ? "Mensalidade Consolidada"
+                        : "Mensalidade (Cheia)"}
                   </span>
                   <span className="shrink-0 font-mono-num text-lg font-bold text-[#059669]">
                     {calc.resumoFormatado.mensalidadeFinal}
@@ -1782,6 +1988,29 @@ export function PropostaEditorClient({
                     )}
                   </span>
                 </div>
+
+                {calc.frdocPlusEnabled && (
+                  <div className="mt-2 space-y-1 border-t border-emerald-200/70 pt-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-emerald-900/80">
+                        Plano Base ({calc.faixaLabel})
+                      </span>
+                      <span className="font-mono-num font-semibold text-emerald-950">
+                        {calc.resumoFormatado.mensalidadePlanoFinal}
+                        {!(calc.isEnterprise && calc.mensalidadePlanoFinalCents === 0) &&
+                          "/mês"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-emerald-900/80">
+                        Módulo FRdoc Plus
+                      </span>
+                      <span className="font-mono-num font-semibold text-emerald-950">
+                        + {calc.resumoFormatado.frdocPlusMonthly}/mês
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 {!calc.mensalidadeSobConsulta && (
                   <div className="mt-2 space-y-1 border-t border-emerald-200/70 pt-2 text-[11px]">
@@ -1833,6 +2062,12 @@ export function PropostaEditorClient({
                       <span>{item.titulo}</span>
                     </li>
                   ))}
+                  {calc.frdocPlusEnabled && (
+                    <li className="flex items-start gap-1.5 font-medium text-[#065F46]">
+                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-[#059669]" />
+                      <span>{FRDOC_PLUS_META.itemIncluso}</span>
+                    </li>
+                  )}
                 </ul>
               </div>
 

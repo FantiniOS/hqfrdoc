@@ -16,6 +16,7 @@ import {
   computeValidadeDate,
   CONDICAO_ABERTURA_META,
   ESCOPO_INCLUSO_TODOS_PLANOS,
+  FRDOC_PLUS_META,
   GARANTIA_COMERCIAL_15_DIAS,
   inferModalidadeCobranca,
   isLegacyFundadoraDescontoParcial,
@@ -45,6 +46,9 @@ export interface PdfPropostaRecord {
   setupFinal: number;
   mensalidadeBase: number;
   mensalidadeFinal: number;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
   formaPagamentoSetup: string;
   diaVencimento: number;
   servicosOpcionais: unknown;
@@ -173,26 +177,45 @@ export async function generatePropostaPdfBytes(
   );
   const isEnterprise = plano.codigo === "ENTERPRISE";
 
+  const frdocPlusEnabled = Boolean(proposta.frdocPlusEnabled);
+  const frdocPlusMonthlyCents = frdocPlusEnabled
+    ? Math.max(0, Math.round(proposta.frdocPlusMonthlyCents ?? 0))
+    : 0;
+  const frdocPlusSetupCents = frdocPlusEnabled
+    ? Math.max(0, Math.round(proposta.frdocPlusSetupCents ?? 0))
+    : 0;
+  const baseSetupFinalCents = Math.max(
+    0,
+    proposta.setupFinal - frdocPlusSetupCents
+  );
+  const baseMensalidadeFinalCents = Math.max(
+    0,
+    proposta.mensalidadeFinal - frdocPlusMonthlyCents
+  );
+
   const calc = calcularPropostaFRdoc({
     quantidadeMedicos: proposta.quantidadeMedicos,
     modalidade,
     clinicaFundadora: proposta.clinicaFundadora,
-    setupFinalOverrideCents: proposta.setupFinal,
-    mensalidadeFinalOverrideCents: proposta.mensalidadeFinal,
+    setupFinalOverrideCents: baseSetupFinalCents,
+    mensalidadeFinalOverrideCents: baseMensalidadeFinalCents,
+    frdocPlusEnabled,
+    frdocPlusMonthlyCents,
+    frdocPlusSetupCents,
     servicosOpcionais: opcionaisSelecionados,
   });
 
   const isLegacyParcial = isLegacyFundadoraDescontoParcial(
     proposta.clinicaFundadora,
     proposta.setupTabela,
-    proposta.setupFinal
+    baseSetupFinalCents
   );
   const isCondicaoAbertura =
     modalidade === "MENSAL" &&
     proposta.clinicaFundadora &&
-    proposta.setupFinal === 0;
+    baseSetupFinalCents === 0;
   const isSetupAnualIsento =
-    modalidade === "ANUAL" && proposta.setupFinal === 0;
+    modalidade === "ANUAL" && baseSetupFinalCents === 0;
 
   const setupTabelaRef =
     proposta.setupTabela > 0 ? proposta.setupTabela : plano.setupCents;
@@ -626,15 +649,18 @@ export async function generatePropostaPdfBytes(
       ? "R$ 0,00 (Isento)"
       : formatBRL(proposta.setupFinal);
 
-  const setupKpiSub = isSetupAnualIsento
-    ? "Plano Anual (12 meses)"
-    : isCondicaoAbertura
-      ? "Abertura · Primeiras 5"
-      : isLegacyParcial
-        ? `Cond. especial (${proposta.formaPagamentoSetup})`
-        : setupSobConsulta
-          ? "Escopo personalizado"
-          : `Parcelável em até 3x`;
+  const setupKpiSub =
+    frdocPlusEnabled && frdocPlusSetupCents > 0 && baseSetupFinalCents === 0
+      ? `Base isento + Plus ${formatBRL(frdocPlusSetupCents)}`
+      : isSetupAnualIsento
+        ? "Plano Anual (12 meses)"
+        : isCondicaoAbertura
+          ? "Abertura · Primeiras 5"
+          : isLegacyParcial
+            ? `Cond. especial (${proposta.formaPagamentoSetup})`
+            : setupSobConsulta
+              ? "Escopo personalizado"
+              : `Parcelável em até 3x`;
 
   const mensalKpiValue = mensalidadeSobConsulta
     ? "Sob consulta"
@@ -666,7 +692,9 @@ export async function generatePropostaPdfBytes(
     {
       label: "PLANO SELECIONADO",
       value: `Plano ${plano.nome}`,
-      sub: `${medicosTexto} · ${modalidade === "ANUAL" ? "Anual" : "Mensal"}`,
+      sub: frdocPlusEnabled
+        ? `${medicosTexto} · + FRdoc Plus`
+        : `${medicosTexto} · ${modalidade === "ANUAL" ? "Anual" : "Mensal"}`,
       accent: C_NAVY,
       bg: C_BG_SOFT,
     },
@@ -681,7 +709,9 @@ export async function generatePropostaPdfBytes(
       label:
         modalidade === "ANUAL"
           ? "PLANO ANUAL (12 MESES)"
-          : "MENSALIDADE (CHEIA)",
+          : frdocPlusEnabled
+            ? "MENSALIDADE CONSOLIDADA"
+            : "MENSALIDADE (CHEIA)",
       value: mensalKpiValue,
       sub: mensalKpiSub,
       accent: C_CYAN,
@@ -1147,6 +1177,86 @@ export async function generatePropostaPdfBytes(
   });
   y -= 68;
 
+  // Sub-bloco D: Módulo Adicional FRdoc Plus (exibido somente quando ativado na proposta)
+  if (frdocPlusEnabled) {
+    drawSubBlockHeader(
+      "D",
+      "Módulo Adicional FRdoc Plus (Recepção & Triagem WhatsApp Oficial — Meta Cloud API)",
+      C_EMERALD
+    );
+
+    const plusScopeDesc = `${FRDOC_PLUS_META.escopoResumo} Ativação assistida das credenciais oficiais da Meta em conjunto com a clínica.`;
+    const plusScopeNote =
+      "Observação Meta Cloud API: respostas iniciadas pelo paciente na janela de 24h são isentas; eventuais cobranças diretas da Meta aplicam-se apenas a templates ativos fora da janela de 24h e são pagas diretamente pela clínica à Meta.";
+    const pDescLines = wrapLines(
+      plusScopeDesc,
+      fontRegular,
+      8.0,
+      CONTENT_WIDTH - 24
+    );
+    const pNoteLines = wrapLines(
+      plusScopeNote,
+      fontOblique,
+      7.6,
+      CONTENT_WIDTH - 24
+    );
+    const pBoxH =
+      18 + pDescLines.length * 10.6 + 6 + pNoteLines.length * 10 + 10;
+
+    ensureSpace(pBoxH + 10);
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - pBoxH,
+      width: CONTENT_WIDTH,
+      height: pBoxH,
+      color: C_EMERALD_BG,
+      borderColor: C_EMERALD_BORDER,
+      borderWidth: 0.85,
+    });
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - pBoxH,
+      width: 3.5,
+      height: pBoxH,
+      color: C_EMERALD,
+    });
+
+    page.drawText(
+      sanitizeWinAnsi("MÓDULO INCLUSO NESTA PROPOSTA — FRDOC PLUS"),
+      {
+        x: MARGIN_X + 12,
+        y: y - 13.5,
+        size: 8.2,
+        font: fontBold,
+        color: C_EMERALD_DARK,
+      }
+    );
+
+    let py = y - 26;
+    for (const dl of pDescLines) {
+      page.drawText(dl, {
+        x: MARGIN_X + 12,
+        y: py,
+        size: 8.0,
+        font: fontRegular,
+        color: C_NAVY,
+      });
+      py -= 10.6;
+    }
+    py -= 3;
+    for (const nl of pNoteLines) {
+      page.drawText(nl, {
+        x: MARGIN_X + 12,
+        y: py,
+        size: 7.6,
+        font: fontOblique,
+        color: C_SLATE_700,
+      });
+      py -= 10;
+    }
+    y -= pBoxH + 10;
+  }
+
   // =========================================================================
   // SEÇÃO 3 — IMPLANTAÇÃO TURNKEY (ESCOPO DO SETUP INICIAL)
   // =========================================================================
@@ -1537,6 +1647,119 @@ export async function generatePropostaPdfBytes(
 
   y -= modCardH + 12;
 
+  // BLOCO MÓDULO ADICIONAL FRDOC PLUS — COMPOSIÇÃO DISCRIMINADA DO INVESTIMENTO (quando ativado)
+  if (frdocPlusEnabled) {
+    const plusNoteText =
+      "Observação Meta Cloud API: respostas iniciadas pelo paciente dentro da janela de 24 horas são isentas. Eventuais cobranças da Meta aplicam-se exclusivamente a disparos ativos de templates fora da janela de 24h e são pagas diretamente pela clínica à Meta.";
+    const plusNoteLines = wrapLines(
+      plusNoteText,
+      fontOblique,
+      7.6,
+      CONTENT_WIDTH - 28
+    );
+    const plusInvH = 68 + plusNoteLines.length * 10 + 10;
+    ensureSpace(plusInvH + 10);
+
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - plusInvH,
+      width: CONTENT_WIDTH,
+      height: plusInvH,
+      color: C_EMERALD_BG,
+      borderColor: C_EMERALD,
+      borderWidth: 1.1,
+    });
+    page.drawRectangle({
+      x: MARGIN_X,
+      y: y - plusInvH,
+      width: 4.5,
+      height: plusInvH,
+      color: C_EMERALD,
+    });
+
+    page.drawText(
+      sanitizeWinAnsi(
+        "MÓDULO ADICIONAL FRDOC PLUS (WHATSAPP OFICIAL) — COMPOSIÇÃO DO INVESTIMENTO"
+      ),
+      {
+        x: MARGIN_X + 14,
+        y: y - 15.5,
+        size: 8.7,
+        font: fontBold,
+        color: C_EMERALD_DARK,
+      }
+    );
+
+    const colW3 = (CONTENT_WIDTH - 36) / 3;
+    const plusCols = [
+      {
+        label: `Plano Base (${plano.nome})`,
+        line1:
+          isEnterprise && baseMensalidadeFinalCents === 0
+            ? "Sob consulta"
+            : `${formatBRL(baseMensalidadeFinalCents)}/mês`,
+        line2: `Setup: ${baseSetupFinalCents === 0 && (isSetupAnualIsento || isCondicaoAbertura) ? "R$ 0,00 (Isento)" : formatBRL(baseSetupFinalCents)}`,
+        color: C_NAVY,
+      },
+      {
+        label: "Módulo FRdoc Plus",
+        line1: `+ ${formatBRL(frdocPlusMonthlyCents)}/mês`,
+        line2:
+          frdocPlusSetupCents > 0
+            ? `Setup Plus: + ${formatBRL(frdocPlusSetupCents)}`
+            : "Setup Plus: R$ 0,00 (Isento)",
+        color: C_EMERALD_DARK,
+      },
+      {
+        label: "Total Consolidado",
+        line1: mensalidadeSobConsulta
+          ? "Sob consulta"
+          : `${formatBRL(proposta.mensalidadeFinal)}/mês`,
+        line2: `Setup Total: ${setupSobConsulta ? "Sob consulta" : formatBRL(proposta.setupFinal)}`,
+        color: C_NAVY,
+      },
+    ];
+
+    plusCols.forEach((col, cIdx) => {
+      const cx = MARGIN_X + 14 + cIdx * (colW3 + 4);
+      page.drawText(sanitizeWinAnsi(col.label), {
+        x: cx,
+        y: y - 31,
+        size: 7.3,
+        font: fontBold,
+        color: C_SLATE_500,
+      });
+      page.drawText(sanitizeWinAnsi(col.line1), {
+        x: cx,
+        y: y - 43.5,
+        size: 8.8,
+        font: fontBold,
+        color: col.color,
+      });
+      page.drawText(sanitizeWinAnsi(col.line2), {
+        x: cx,
+        y: y - 55,
+        size: 7.5,
+        font: fontRegular,
+        color: C_SLATE_700,
+      });
+    });
+
+    let noteY = y - 70;
+    for (const nl of plusNoteLines) {
+      page.drawText(nl, {
+        x: MARGIN_X + 14,
+        y: noteY,
+        size: 7.6,
+        font: fontOblique,
+        color: C_SLATE_700,
+      });
+      noteY -= 10;
+    }
+
+    y -= plusInvH + 12;
+  }
+
   // BLOCO CONDIÇÃO ESPECIAL — ABERTURA / PRIMEIRAS 5 CLÍNICAS (quando ativada)
   if (isCondicaoAbertura) {
     const abH = 88;
@@ -1663,8 +1886,8 @@ export async function generatePropostaPdfBytes(
   } else if (
     !isEnterprise &&
     !isSetupAnualIsento &&
-    (proposta.setupFinal !== proposta.setupTabela ||
-      proposta.mensalidadeFinal !== proposta.mensalidadeBase)
+    (baseSetupFinalCents !== proposta.setupTabela ||
+      baseMensalidadeFinalCents !== proposta.mensalidadeBase)
   ) {
     const negH = 44;
     ensureSpace(negH + 8);
@@ -1686,7 +1909,7 @@ export async function generatePropostaPdfBytes(
     });
     page.drawText(
       sanitizeWinAnsi(
-        `Setup: de ${formatBRL(proposta.setupTabela)} por ${formatBRL(proposta.setupFinal)} (${proposta.formaPagamentoSetup})  •  Mensalidade: de ${formatBRL(proposta.mensalidadeBase)} por ${formatBRL(proposta.mensalidadeFinal)}/mês`
+        `Setup Plano Base: de ${formatBRL(proposta.setupTabela)} por ${formatBRL(baseSetupFinalCents)} (${proposta.formaPagamentoSetup})  •  Mensalidade Plano Base: de ${formatBRL(proposta.mensalidadeBase)} por ${formatBRL(baseMensalidadeFinalCents)}/mês`
       ),
       {
         x: MARGIN_X + 12,
@@ -1988,31 +2211,45 @@ export async function generatePropostaPdfBytes(
       : "Nenhum serviço opcional contratado nesta etapa";
 
   let setupResumoAceite: string;
-  if (isSetupAnualIsento) {
+  if (isSetupAnualIsento && proposta.setupFinal === 0) {
     setupResumoAceite =
       setupTabelaRef > 0
         ? `R$ 0,00 — Isenção total no Plano Anual / Fidelidade 12 meses (economia de ${formatBRL(setupTabelaRef)})`
         : "R$ 0,00 — Isenção total no Plano Anual / Fidelidade 12 meses";
-  } else if (isCondicaoAbertura) {
+  } else if (isSetupAnualIsento && frdocPlusEnabled && frdocPlusSetupCents > 0) {
+    setupResumoAceite = `${formatBRL(proposta.setupFinal)} (Plano Base R$ 0,00 isento no Plano Anual + Setup FRdoc Plus: ${formatBRL(frdocPlusSetupCents)})`;
+  } else if (isCondicaoAbertura && proposta.setupFinal === 0) {
     setupResumoAceite =
       setupTabelaRef > 0
         ? `R$ 0,00 — Isento pela Condição Especial Abertura / Primeiras 5 Clínicas (de ${formatBRL(setupTabelaRef)} por R$ 0,00 no plano mensal mediante depoimento e autorização de referência)`
         : "R$ 0,00 — Isento pela Condição Especial Abertura / Primeiras 5 Clínicas (mediante depoimento e autorização de referência)";
+  } else if (isCondicaoAbertura && frdocPlusEnabled && frdocPlusSetupCents > 0) {
+    setupResumoAceite = `${formatBRL(proposta.setupFinal)} (Plano Base R$ 0,00 pela Condição Abertura + Setup FRdoc Plus: ${formatBRL(frdocPlusSetupCents)})`;
   } else if (isLegacyParcial) {
     setupResumoAceite = `${formatBRL(proposta.setupFinal)} — Condição especial aplicada (de ${formatBRL(proposta.setupTabela)}) · Pagamento: ${proposta.formaPagamentoSetup}`;
   } else if (setupSobConsulta) {
     setupResumoAceite = "Sob consulta (escopo Enterprise personalizado)";
   } else {
-    setupResumoAceite = `${formatBRL(proposta.setupFinal)} · Parcelável em até 3x de ${formatBRL(setupParcela3xCents)} · ${proposta.formaPagamentoSetup}`;
+    const plusSetupSuffix =
+      frdocPlusEnabled && frdocPlusSetupCents > 0
+        ? ` · Plano Base ${formatBRL(baseSetupFinalCents)} + FRdoc Plus ${formatBRL(frdocPlusSetupCents)}`
+        : "";
+    setupResumoAceite = `${formatBRL(proposta.setupFinal)} · Parcelável em até 3x de ${formatBRL(setupParcela3xCents)} · ${proposta.formaPagamentoSetup}${plusSetupSuffix}`;
   }
 
   let mensalidadeResumoAceite: string;
   if (mensalidadeSobConsulta) {
     mensalidadeResumoAceite = "Sob consulta (escopo Enterprise personalizado)";
   } else if (modalidade === "ANUAL") {
-    mensalidadeResumoAceite = `${formatBRL(valorAnualFinalCents)}/ano (12x de ${formatBRL(proposta.mensalidadeFinal)}/mês · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")})`;
+    const plusMonthlySuffix = frdocPlusEnabled
+      ? ` · Plano Base ${formatBRL(baseMensalidadeFinalCents)}/mês + FRdoc Plus ${formatBRL(frdocPlusMonthlyCents)}/mês`
+      : "";
+    mensalidadeResumoAceite = `${formatBRL(valorAnualFinalCents)}/ano (12x de ${formatBRL(proposta.mensalidadeFinal)}/mês · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")}${plusMonthlySuffix})`;
   } else {
-    mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês (mensalidade cheia) · Venc. todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico`;
+    const plusMonthlySuffix = frdocPlusEnabled
+      ? ` · Plano Base ${formatBRL(baseMensalidadeFinalCents)} + FRdoc Plus ${formatBRL(frdocPlusMonthlyCents)}`
+      : "";
+    mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês (${frdocPlusEnabled ? "total consolidado" : "mensalidade cheia"}) · Venc. todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico${plusMonthlySuffix}`;
   }
 
   const aceiteRows: Array<[string, string]> = [
@@ -2033,9 +2270,19 @@ export async function generatePropostaPdfBytes(
       modalidade === "ANUAL" ? "Assinatura Anual" : "Mensalidade",
       mensalidadeResumoAceite,
     ],
+    ...(frdocPlusEnabled
+      ? [
+          [
+            "Módulo Adicional FRdoc Plus",
+            `Recepção & Triagem via WhatsApp Oficial (Meta Cloud API) — Mensalidade ${formatBRL(frdocPlusMonthlyCents)}/mês${frdocPlusSetupCents > 0 ? ` + Setup ${formatBRL(frdocPlusSetupCents)}` : " (Setup R$ 0,00)"}. Respostas na janela de 24h isentas; tarifas de templates ativos fora da janela de 24h pagas diretamente pela clínica à Meta.`,
+          ] as [string, string],
+        ]
+      : []),
     [
       "Escopo Incluso",
-      "Ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente",
+      frdocPlusEnabled
+        ? "Ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico, zero taxas extras por paciente e Módulo FRdoc Plus (Recepção & Triagem WhatsApp Oficial)"
+        : "Ambiente próprio (<clinica>.frdoc.com.br), PWA instalável do paciente, backup diário criptografado, suporte técnico e zero taxas extras por paciente",
     ],
     [
       "Garantia Comercial",

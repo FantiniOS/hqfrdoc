@@ -52,6 +52,9 @@ export function buildProposalContractContext(
     | "setupFinal"
     | "mensalidadeBase"
     | "mensalidadeFinal"
+    | "frdocPlusEnabled"
+    | "frdocPlusMonthlyCents"
+    | "frdocPlusSetupCents"
     | "clinicaFundadora"
     | "responsavelCargo"
     | "servicosOpcionais"
@@ -66,6 +69,13 @@ export function buildProposalContractContext(
     setupFinalCents: proposta.setupFinal,
     mensalidadeBaseCents: proposta.mensalidadeBase,
     mensalidadeFinalCents: proposta.mensalidadeFinal,
+    frdocPlusEnabled: proposta.frdocPlusEnabled,
+    frdocPlusMonthlyCents: proposta.frdocPlusEnabled
+      ? proposta.frdocPlusMonthlyCents
+      : 0,
+    frdocPlusSetupCents: proposta.frdocPlusEnabled
+      ? proposta.frdocPlusSetupCents
+      : 0,
     formaPagamentoSetup: proposta.formaPagamentoSetup,
     clinicaFundadora: proposta.clinicaFundadora,
     responsavelCargo: proposta.responsavelCargo,
@@ -95,6 +105,9 @@ export function toContractGenerationSummary(params: {
     planSnapshot: contract.planSnapshot,
     monthlyFeeSnapshot: contract.monthlyFeeSnapshot,
     setupFeeSnapshot: contract.setupFeeSnapshot,
+    frdocPlusEnabledSnapshot: contract.frdocPlusEnabledSnapshot,
+    frdocPlusMonthlySnapshot: contract.frdocPlusMonthlySnapshot,
+    frdocPlusSetupSnapshot: contract.frdocPlusSetupSnapshot,
     setupInstallments: contract.setupInstallments,
     fidelityMonths: contract.fidelityMonths,
     startDate: contract.startDate.toISOString(),
@@ -263,6 +276,9 @@ export async function createContractRecordForClinicInTx(
       planSnapshot: built.planSnapshot,
       monthlyFeeSnapshot: built.monthlyFeeSnapshot,
       setupFeeSnapshot: built.setupFeeSnapshot,
+      frdocPlusEnabledSnapshot: built.frdocPlusEnabledSnapshot,
+      frdocPlusMonthlySnapshot: built.frdocPlusMonthlySnapshot,
+      frdocPlusSetupSnapshot: built.frdocPlusSetupSnapshot,
       setupInstallments: built.setupInstallments,
       isFounderSnapshot: built.isFounderSnapshot,
       dueDaySnapshot: built.dueDaySnapshot,
@@ -380,6 +396,13 @@ export async function ensureContractForProposal(proposalId: string): Promise<{
       const today = parseDateInputToUTC(getTodaySaoPaulo().ymd);
       const fidelityMonths =
         modalidade === "ANUAL" ? 12 : settings.defaultFidelityMonths || 12;
+      const inheritedFrdocPlusEnabled = Boolean(proposta.frdocPlusEnabled);
+      const inheritedFrdocPlusMonthlyCents = inheritedFrdocPlusEnabled
+        ? Math.max(0, proposta.frdocPlusMonthlyCents)
+        : 0;
+      const inheritedFrdocPlusSetupCents = inheritedFrdocPlusEnabled
+        ? Math.max(0, proposta.frdocPlusSetupCents)
+        : 0;
 
       // 3. Resolução / atualização da clínica sem duplicar por CNPJ ou e-mail
       let clinic = await findExistingClinicForProposal(tx, proposta);
@@ -407,6 +430,9 @@ export async function ensureContractForProposal(proposalId: string): Promise<{
             setupFeeCents: proposta.setupFinal,
             setupInstallments,
             monthlyFeeCents: proposta.mensalidadeFinal,
+            frdocPlusEnabled: inheritedFrdocPlusEnabled,
+            frdocPlusMonthlyCents: inheritedFrdocPlusMonthlyCents,
+            frdocPlusSetupCents: inheritedFrdocPlusSetupCents,
             dueDay: proposta.diaVencimento,
             contractStartDate: clinic.contractStartDate ?? today,
             fidelityMonths:
@@ -441,6 +467,9 @@ export async function ensureContractForProposal(proposalId: string): Promise<{
             setupFeeCents: proposta.setupFinal,
             setupInstallments,
             monthlyFeeCents: proposta.mensalidadeFinal,
+            frdocPlusEnabled: inheritedFrdocPlusEnabled,
+            frdocPlusMonthlyCents: inheritedFrdocPlusMonthlyCents,
+            frdocPlusSetupCents: inheritedFrdocPlusSetupCents,
             dueDay: proposta.diaVencimento,
             startDate: today,
             nextAdjustmentDate: addOneYearUTC(today),
@@ -546,6 +575,9 @@ export async function generateOrReuseContractForClinic(params: {
   startDate?: string | null;
   fidelityMonths?: number | null;
   setupInstallments?: number | null;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
   reuseExisting?: boolean;
   statusMode?: "auto" | "force_sent";
 }): Promise<{
@@ -556,7 +588,7 @@ export async function generateOrReuseContractForClinic(params: {
   const settings = await getOrCreateSettings();
 
   return prisma.$transaction(async (tx) => {
-    const clinic = await tx.clinic.findUnique({
+    let clinic = await tx.clinic.findUnique({
       where: { id: params.clinicId },
     });
 
@@ -591,6 +623,67 @@ export async function generateOrReuseContractForClinic(params: {
           }),
         };
       }
+    }
+
+    // Proteção explícita: nunca sobrescrever ou alterar um contrato já assinado
+    const signedContract = await tx.contract.findFirst({
+      where: {
+        clinicId: clinic.id,
+        status: "SIGNED",
+      },
+      select: { id: true },
+    });
+    if (signedContract) {
+      throw new ContractAutomationError(
+        "Esta clínica já possui contrato assinado. Contratos assinados são imutáveis e não podem ser alterados.",
+        409
+      );
+    }
+
+    // Permite revisar/ligar/desligar FRdoc Plus antes de gerar/regerar a revisão não assinada
+    if (params.frdocPlusEnabled !== undefined) {
+      const prevPlusMonthly = clinic.frdocPlusEnabled
+        ? clinic.frdocPlusMonthlyCents
+        : 0;
+      const prevPlusSetup = clinic.frdocPlusEnabled
+        ? clinic.frdocPlusSetupCents
+        : 0;
+      const baseMonthlyCents = Math.max(
+        0,
+        clinic.monthlyFeeCents - prevPlusMonthly
+      );
+      const baseSetupCents = Math.max(0, clinic.setupFeeCents - prevPlusSetup);
+
+      const nextPlusEnabled = Boolean(params.frdocPlusEnabled);
+      const nextPlusMonthly = nextPlusEnabled
+        ? Math.max(
+            0,
+            Math.round(
+              params.frdocPlusMonthlyCents ?? clinic.frdocPlusMonthlyCents
+            )
+          )
+        : 0;
+      const nextPlusSetup = nextPlusEnabled
+        ? Math.max(
+            0,
+            Math.round(params.frdocPlusSetupCents ?? clinic.frdocPlusSetupCents)
+          )
+        : 0;
+
+      const nextMonthlyFeeCents = baseMonthlyCents + nextPlusMonthly;
+      const nextSetupFeeCents = baseSetupCents + nextPlusSetup;
+
+      clinic = await tx.clinic.update({
+        where: { id: clinic.id },
+        data: {
+          frdocPlusEnabled: nextPlusEnabled,
+          frdocPlusMonthlyCents: nextPlusMonthly,
+          frdocPlusSetupCents: nextPlusSetup,
+          monthlyFeeCents: nextMonthlyFeeCents,
+          setupFeeCents: nextSetupFeeCents,
+          setupFee: Number((nextSetupFeeCents / 100).toFixed(2)),
+        },
+      });
     }
 
     const startDateOverride = params.startDate?.trim()

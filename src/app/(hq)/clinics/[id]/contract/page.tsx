@@ -73,6 +73,11 @@ export default async function ClinicContractPage({
         name: clinic.name,
         whatsapp: clinic.whatsapp,
         responsibleName: clinic.responsibleName,
+        monthlyFeeCents: clinic.monthlyFeeCents,
+        setupFeeCents: clinic.setupFeeCents,
+        frdocPlusEnabled: clinic.frdocPlusEnabled,
+        frdocPlusMonthlyCents: clinic.frdocPlusMonthlyCents,
+        frdocPlusSetupCents: clinic.frdocPlusSetupCents,
       }}
       latestContract={
         latest
@@ -85,6 +90,9 @@ export default async function ClinicContractPage({
               planSnapshot: latest.planSnapshot,
               monthlyFeeSnapshot: latest.monthlyFeeSnapshot,
               setupFeeSnapshot: latest.setupFeeSnapshot,
+              frdocPlusEnabledSnapshot: latest.frdocPlusEnabledSnapshot,
+              frdocPlusMonthlySnapshot: latest.frdocPlusMonthlySnapshot,
+              frdocPlusSetupSnapshot: latest.frdocPlusSetupSnapshot,
               setupInstallments: latest.setupInstallments,
               isFounderSnapshot: latest.isFounderSnapshot,
               dueDaySnapshot: latest.dueDaySnapshot,

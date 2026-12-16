@@ -15,6 +15,10 @@ export function generateCryptoHexToken(bytes = 24): string {
  * Gera de forma idempotente as mensalidades de todas as clínicas ATIVAS
  * para a competência informada (por padrão, o mês corrente em São Paulo).
  * Respeita @@unique([clinicId, competence, type]) sem duplicar cobranças.
+ *
+ * IMPORTANTE: `clinic.monthlyFeeCents` já armazena o valor mensal consolidado
+ * (Plano Base + FRdoc Plus quando contratado). Nunca somar `frdocPlusMonthlyCents`
+ * novamente aqui para evitar duplicidade de cobrança.
  */
 export async function ensureMonthlyInvoicesForCompetence(competenceInput?: string): Promise<{
   competence: string;

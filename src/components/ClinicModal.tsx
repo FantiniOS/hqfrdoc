@@ -75,6 +75,9 @@ export interface ClinicRecord {
   setupFeeCents: number;
   setupInstallments: number | null;
   monthlyFeeCents: number;
+  frdocPlusEnabled?: boolean;
+  frdocPlusMonthlyCents?: number;
+  frdocPlusSetupCents?: number;
   dueDay: number;
   startDate: string;
   nextAdjustmentDate: string | null;
@@ -178,6 +181,9 @@ export function ClinicModal({
   const [setupInput, setSetupInput] = useState("490,00");
   const [setupInstallments, setSetupInstallments] = useState("1");
   const [monthlyInput, setMonthlyInput] = useState("490,00");
+  const [frdocPlusEnabled, setFrdocPlusEnabled] = useState(false);
+  const [frdocPlusMonthlyInput, setFrdocPlusMonthlyInput] = useState("0,00");
+  const [frdocPlusSetupInput, setFrdocPlusSetupInput] = useState("0,00");
   const [manualPriceOverride, setManualPriceOverride] = useState(false);
   const [dueDay, setDueDay] = useState(10);
   const [startDate, setStartDate] = useState(getTodaySaoPaulo().ymd);
@@ -222,9 +228,19 @@ export function ClinicModal({
       setActiveDoctors(clinic.activeDoctors);
       setPlanCode(resolveClinicPlanCode(clinic.planTier, clinic.activeDoctors));
       setIsFounder(clinic.isFounder);
-      setSetupInput(centsToReaisString(clinic.setupFeeCents));
+      const plusOn = Boolean(clinic.frdocPlusEnabled);
+      const plusMonthly = plusOn ? Math.max(0, clinic.frdocPlusMonthlyCents ?? 0) : 0;
+      const plusSetup = plusOn ? Math.max(0, clinic.frdocPlusSetupCents ?? 0) : 0;
+      setFrdocPlusEnabled(plusOn);
+      setFrdocPlusMonthlyInput(centsToReaisString(plusMonthly));
+      setFrdocPlusSetupInput(centsToReaisString(plusSetup));
+      setSetupInput(
+        centsToReaisString(Math.max(0, clinic.setupFeeCents - plusSetup))
+      );
       setSetupInstallments(String(clinic.setupInstallments ?? 1));
-      setMonthlyInput(centsToReaisString(clinic.monthlyFeeCents));
+      setMonthlyInput(
+        centsToReaisString(Math.max(0, clinic.monthlyFeeCents - plusMonthly))
+      );
       setManualPriceOverride(true);
       setDueDay(clinic.dueDay);
       setStartDate(dateToInputYMD(clinic.startDate));
@@ -257,6 +273,9 @@ export function ClinicModal({
       setActiveDoctors(1);
       setPlanCode(initial.planCode);
       setIsFounder(false);
+      setFrdocPlusEnabled(false);
+      setFrdocPlusMonthlyInput("0,00");
+      setFrdocPlusSetupInput("0,00");
       setSetupInput(centsToReaisString(initial.setupFeeCents));
       setSetupInstallments("1");
       setMonthlyInput(centsToReaisString(initial.monthlyFeeCents));
@@ -312,14 +331,24 @@ export function ClinicModal({
     ]
   );
 
-  const parsedMonthlyCents = useMemo(
+  const parsedBaseMonthlyCents = useMemo(
     () => parseBRLToCents(monthlyInput),
     [monthlyInput]
   );
-  const parsedSetupCents = useMemo(
+  const parsedBaseSetupCents = useMemo(
     () => parseBRLToCents(setupInput),
     [setupInput]
   );
+  const parsedFrdocPlusMonthlyCents = useMemo(
+    () => (frdocPlusEnabled ? parseBRLToCents(frdocPlusMonthlyInput) : 0),
+    [frdocPlusEnabled, frdocPlusMonthlyInput]
+  );
+  const parsedFrdocPlusSetupCents = useMemo(
+    () => (frdocPlusEnabled ? parseBRLToCents(frdocPlusSetupInput) : 0),
+    [frdocPlusEnabled, frdocPlusSetupInput]
+  );
+  const parsedMonthlyCents = parsedBaseMonthlyCents + parsedFrdocPlusMonthlyCents;
+  const parsedSetupCents = parsedBaseSetupCents + parsedFrdocPlusSetupCents;
 
   async function handleLookupCnpj() {
     const digits = cnpj.replace(/\D/g, "");
@@ -435,10 +464,13 @@ export function ClinicModal({
       activeDoctors,
       planTier: OFFICIAL_PLAN_BY_CODE[planCode].dbTier,
       isFounder,
-      setupFeeCents: parseBRLToCents(setupInput),
+      setupFeeCents: parsedSetupCents,
       setupInstallments:
         parsedInstallments && parsedInstallments > 0 ? parsedInstallments : null,
-      monthlyFeeCents: parseBRLToCents(monthlyInput),
+      monthlyFeeCents: parsedMonthlyCents,
+      frdocPlusEnabled,
+      frdocPlusMonthlyCents: parsedFrdocPlusMonthlyCents,
+      frdocPlusSetupCents: parsedFrdocPlusSetupCents,
       dueDay,
       startDate,
       nextAdjustmentDate: nextAdjustmentDate || null,
@@ -882,7 +914,7 @@ export function ClinicModal({
 
             <div>
               <label className="mb-1 block text-xs font-medium text-[#0F172A]">
-                Mensalidade (R$) *
+                {frdocPlusEnabled ? "Mensalidade Base (R$) *" : "Mensalidade (R$) *"}
               </label>
               <input
                 type="text"
@@ -898,7 +930,7 @@ export function ClinicModal({
 
             <div>
               <label className="mb-1 block text-xs font-medium text-[#0F172A]">
-                Setup (R$)
+                {frdocPlusEnabled ? "Setup Base (R$)" : "Setup (R$)"}
               </label>
               <input
                 type="text"
@@ -965,6 +997,87 @@ export function ClinicModal({
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669]"
               />
             </div>
+          </div>
+
+          {/* Módulo Adicional — FRdoc Plus (Recepção & Triagem WhatsApp Oficial) */}
+          <div
+            className={`rounded-xl border p-3.5 transition ${
+              frdocPlusEnabled
+                ? "border-emerald-300 bg-emerald-50/40"
+                : "border-[#E2E8F0] bg-[#F8FAFC]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[#0F172A]">
+                  Módulo Adicional — FRdoc Plus (WhatsApp Oficial)
+                </p>
+                <p className="text-[11px] text-[#64748B]">
+                  Recepção clínica e triagem via WhatsApp Oficial (Meta Cloud API).
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={frdocPlusEnabled}
+                aria-label="Ligar ou desligar FRdoc Plus"
+                onClick={() => setFrdocPlusEnabled((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  frdocPlusEnabled ? "bg-[#059669]" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    frdocPlusEnabled ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {frdocPlusEnabled && (
+              <div className="mt-3 space-y-2.5 border-t border-emerald-200/70 pt-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      Mensalidade FRdoc Plus (R$)
+                    </label>
+                    <input
+                      type="text"
+                      value={frdocPlusMonthlyInput}
+                      onChange={(e) => setFrdocPlusMonthlyInput(e.target.value)}
+                      placeholder="0,00"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm font-semibold text-[#059669] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      Setup FRdoc Plus (R$)
+                    </label>
+                    <input
+                      type="text"
+                      value={frdocPlusSetupInput}
+                      onChange={(e) => setFrdocPlusSetupInput(e.target.value)}
+                      placeholder="0,00"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 font-mono-num text-sm text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-[11px]">
+                  <span className="text-[#64748B]">
+                    Total consolidado (Contrato & Faturamento):
+                  </span>
+                  <span className="font-mono-num font-semibold text-[#0F172A]">
+                    <span className="text-[#059669]">
+                      {formatBRL(parsedMonthlyCents)}/mês
+                    </span>{" "}
+                    · Setup {formatBRL(parsedSetupCents)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#64748B]">
+                  Respostas na janela de 24h são isentas; eventuais tarifas de templates ativos da Meta são pagas diretamente pela clínica à Meta.
+                </p>
+              </div>
+            )}
           </div>
 
           {fidelityEndPreview && (
@@ -1099,7 +1212,8 @@ export function ClinicModal({
                       <strong className="font-sans text-[#0F172A]">
                         {OFFICIAL_PLAN_BY_CODE[planCode].label}
                       </strong>{" "}
-                      ({activeDoctors} méd.) ·{" "}
+                      ({activeDoctors} méd.)
+                      {frdocPlusEnabled ? " + FRdoc Plus" : ""} ·{" "}
                       <strong className="text-[#059669]">
                         {formatBRL(parsedMonthlyCents)}/mês
                       </strong>{" "}

@@ -61,6 +61,9 @@ export interface PropostaListItem {
   setupFinal: number;
   mensalidadeBase: number;
   mensalidadeFinal: number;
+  frdocPlusEnabled: boolean;
+  frdocPlusMonthlyCents: number;
+  frdocPlusSetupCents: number;
   formaPagamentoSetup: string;
   diaVencimento: number;
   servicosOpcionais: ServicoOpcionalItem[];
@@ -263,6 +266,9 @@ export function PropostasClient({
       setupTabela: proposta.setupTabela,
       setupFinal: proposta.setupFinal,
       mensalidadeFinal: proposta.mensalidadeFinal,
+      frdocPlusEnabled: proposta.frdocPlusEnabled,
+      frdocPlusMonthlyCents: proposta.frdocPlusMonthlyCents,
+      frdocPlusSetupCents: proposta.frdocPlusSetupCents,
       formaPagamentoSetup: proposta.formaPagamentoSetup,
       diaVencimento: proposta.diaVencimento,
       dataEmissao: proposta.dataEmissao,
@@ -295,8 +301,21 @@ export function PropostasClient({
           quantidadeMedicos: proposta.quantidadeMedicos,
           modalidade,
           clinicaFundadora: proposta.clinicaFundadora,
+          setupPlanoFinal: Math.max(
+            0,
+            proposta.setupFinal -
+              (proposta.frdocPlusEnabled ? proposta.frdocPlusSetupCents : 0)
+          ),
+          mensalidadePlanoFinal: Math.max(
+            0,
+            proposta.mensalidadeFinal -
+              (proposta.frdocPlusEnabled ? proposta.frdocPlusMonthlyCents : 0)
+          ),
           setupFinal: proposta.setupFinal,
           mensalidadeFinal: proposta.mensalidadeFinal,
+          frdocPlusEnabled: proposta.frdocPlusEnabled,
+          frdocPlusMonthlyCents: proposta.frdocPlusMonthlyCents,
+          frdocPlusSetupCents: proposta.frdocPlusSetupCents,
           formaPagamentoSetup: proposta.formaPagamentoSetup,
           diaVencimento: proposta.diaVencimento,
           servicosOpcionais: proposta.servicosOpcionais ?? [],
@@ -663,6 +682,9 @@ export function PropostasClient({
                           setupTabela: p.setupTabela,
                           setupFinal: p.setupFinal,
                           mensalidadeFinal: p.mensalidadeFinal,
+                          frdocPlusEnabled: p.frdocPlusEnabled,
+                          frdocPlusMonthlyCents: p.frdocPlusMonthlyCents,
+                          frdocPlusSetupCents: p.frdocPlusSetupCents,
                           formaPagamentoSetup: p.formaPagamentoSetup,
                           diaVencimento: p.diaVencimento,
                           dataEmissao: p.dataEmissao,
@@ -735,6 +757,11 @@ export function PropostasClient({
                           {isLegacyParcial && (
                             <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
                               Cond. Especial
+                            </span>
+                          )}
+                          {p.frdocPlusEnabled && (
+                            <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#059669]">
+                              + FRdoc Plus
                             </span>
                           )}
                         </div>

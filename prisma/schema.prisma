@@ -101,6 +101,9 @@ model Clinic {
   setupFeeCents      Int          @default(180000)
   setupInstallments  Int?
   monthlyFeeCents    Int          @default(79000)
+  frdocPlusEnabled      Boolean   @default(false)
+  frdocPlusMonthlyCents Int       @default(0)
+  frdocPlusSetupCents   Int       @default(0)
   dueDay             Int          @default(10)
   startDate          DateTime     @default(now())
   nextAdjustmentDate DateTime?
@@ -177,6 +180,9 @@ model PropostaComercial {
   setupFinal            Int
   mensalidadeBase       Int
   mensalidadeFinal      Int
+  frdocPlusEnabled      Boolean        @default(false)
+  frdocPlusMonthlyCents Int            @default(0)
+  frdocPlusSetupCents   Int            @default(0)
   formaPagamentoSetup   String         @default("PIX")
   diaVencimento         Int            @default(10)
   servicosOpcionais     Json           @default("[]")
@@ -212,6 +218,9 @@ model Contract {
   planSnapshot            String
   monthlyFeeSnapshot      Int       // em centavos
   setupFeeSnapshot        Int       // em centavos
+  frdocPlusEnabledSnapshot Boolean  @default(false)
+  frdocPlusMonthlySnapshot Int      @default(0)
+  frdocPlusSetupSnapshot   Int      @default(0)
   setupInstallments       Int       @default(1)
   isFounderSnapshot       Boolean   @default(false)
   dueDaySnapshot          Int       @default(10)

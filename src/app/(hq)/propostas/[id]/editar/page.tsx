@@ -81,6 +81,9 @@ export default async function EditarPropostaPage({
         activeDoctors: true,
         isFounder: true,
         dueDay: true,
+        frdocPlusEnabled: true,
+        frdocPlusMonthlyCents: true,
+        frdocPlusSetupCents: true,
       },
     }),
   ]);
@@ -118,6 +121,9 @@ export default async function EditarPropostaPage({
         setupFinal: proposta.setupFinal,
         mensalidadeBase: proposta.mensalidadeBase,
         mensalidadeFinal: proposta.mensalidadeFinal,
+        frdocPlusEnabled: proposta.frdocPlusEnabled,
+        frdocPlusMonthlyCents: proposta.frdocPlusMonthlyCents,
+        frdocPlusSetupCents: proposta.frdocPlusSetupCents,
         formaPagamentoSetup: proposta.formaPagamentoSetup,
         diaVencimento: proposta.diaVencimento,
         servicosOpcionais: normalizeServicosOpcionais(
