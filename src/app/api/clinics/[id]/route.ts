@@ -7,12 +7,41 @@ import {
   requireApiSession,
 } from "@/lib/auth-server";
 import { normalizeSubdomain, parseDateInputToUTC } from "@/lib/format";
+import {
+  LOGO_SERVER_MAX_DATA_URI_LENGTH,
+  validateLogoValue,
+} from "@/lib/logo";
+import {
+  clinicPresentationConfigSchema,
+  compactClinicPresentationConfigForStorage,
+  parseClinicPresentationConfig,
+} from "@/lib/presentation";
+import { generateUniquePresentationSlug } from "@/lib/presentation-server";
 import { calculateOfficialPricing } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
 
 const optionalPositiveInt = z.preprocess(
   (val) => (val === "" || val === null || val === undefined ? null : Number(val)),
   z.number().int().min(1).max(60).nullable()
+);
+
+const optionalLogoSchema = z.preprocess(
+  (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+  z
+    .string()
+    .trim()
+    .max(
+      LOGO_SERVER_MAX_DATA_URI_LENGTH,
+      "A imagem do logo excede o tamanho máximo permitido."
+    )
+    .superRefine((val, ctx) => {
+      const err = validateLogoValue(val);
+      if (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+      }
+    })
+    .nullable()
+    .optional()
 );
 
 const adminClinicUpdateSchema = z.object({
@@ -63,6 +92,9 @@ const adminClinicUpdateSchema = z.object({
   infraCostCents: z.coerce.number().int().min(0),
   technicalNotes: z.string().trim().optional().nullable(),
   parceiroId: z.string().trim().optional().nullable(),
+  presentationSlug: z.string().trim().max(80).optional().nullable(),
+  logoUrl: optionalLogoSchema,
+  presentationConfig: clinicPresentationConfigSchema.optional().nullable(),
 });
 
 const partnerClinicUpdateSchema = z.object({
@@ -242,6 +274,93 @@ export async function PATCH(
       return NextResponse.json({ clinic });
     }
 
+    if (
+      body &&
+      typeof body === "object" &&
+      "quickAction" in body &&
+      body.quickAction === "UPDATE_PRESENTATION"
+    ) {
+      const quickPresParsed = z
+        .object({
+          quickAction: z.literal("UPDATE_PRESENTATION"),
+          ativo: z.boolean().optional(),
+          presentationSlug: z.string().trim().max(80).optional().nullable(),
+          logoUrl: optionalLogoSchema,
+          presentationConfig: clinicPresentationConfigSchema
+            .optional()
+            .nullable(),
+        })
+        .safeParse(body);
+
+      if (!quickPresParsed.success) {
+        return NextResponse.json(
+          {
+            error:
+              quickPresParsed.error.issues[0]?.message ??
+              "Configuração de apresentação inválida.",
+          },
+          { status: 400 }
+        );
+      }
+
+      const existingClinic = await prisma.clinic.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          name: true,
+          presentationSlug: true,
+          presentationConfig: true,
+        },
+      });
+
+      if (!existingClinic) {
+        return NextResponse.json(
+          { error: "Clínica não encontrada." },
+          { status: 404 }
+        );
+      }
+
+      const qp = quickPresParsed.data;
+      const updateData: Prisma.ClinicUpdateInput = {};
+
+      if (qp.presentationSlug !== undefined) {
+        updateData.presentationSlug = await generateUniquePresentationSlug(
+          prisma,
+          qp.presentationSlug?.trim() || existingClinic.name,
+          id
+        );
+      } else if (!existingClinic.presentationSlug) {
+        updateData.presentationSlug = await generateUniquePresentationSlug(
+          prisma,
+          existingClinic.name,
+          id
+        );
+      }
+
+      if (qp.logoUrl !== undefined) {
+        updateData.logoUrl = qp.logoUrl?.trim() || null;
+      }
+
+      if (qp.presentationConfig !== undefined || qp.ativo !== undefined) {
+        const currentConfig = parseClinicPresentationConfig(
+          existingClinic.presentationConfig
+        );
+        const merged = compactClinicPresentationConfigForStorage({
+          ...currentConfig,
+          ...(qp.presentationConfig ?? {}),
+          ...(qp.ativo !== undefined ? { ativo: qp.ativo } : {}),
+        });
+        updateData.presentationConfig = merged as unknown as Prisma.InputJsonValue;
+      }
+
+      const clinic = await prisma.clinic.update({
+        where: { id },
+        data: updateData,
+      });
+
+      return NextResponse.json({ clinic });
+    }
+
     const parsed = adminClinicUpdateSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -278,6 +397,58 @@ export async function PATCH(
       ? Math.max(0, Math.round(data.frdocPlusSetupCents))
       : 0;
 
+    const existingPresentation = await prisma.clinic.findUnique({
+      where: { id },
+      select: { presentationSlug: true },
+    });
+
+    if (!existingPresentation) {
+      return NextResponse.json(
+        { error: "Clínica não encontrada." },
+        { status: 404 }
+      );
+    }
+
+    let resolvedPresentationSlug = existingPresentation.presentationSlug;
+    if (data.presentationSlug !== undefined) {
+      const requestedRaw = data.presentationSlug?.trim() ?? "";
+      if (requestedRaw) {
+        resolvedPresentationSlug = await generateUniquePresentationSlug(
+          prisma,
+          requestedRaw,
+          id
+        );
+      } else if (!resolvedPresentationSlug) {
+        resolvedPresentationSlug = await generateUniquePresentationSlug(
+          prisma,
+          data.name,
+          id
+        );
+      }
+    } else if (!resolvedPresentationSlug) {
+      resolvedPresentationSlug = await generateUniquePresentationSlug(
+        prisma,
+        data.name,
+        id
+      );
+    }
+
+    const presentationConfigUpdate: {
+      presentationConfig?: Prisma.InputJsonValue;
+    } =
+      data.presentationConfig !== undefined
+        ? {
+            presentationConfig: compactClinicPresentationConfigForStorage(
+              data.presentationConfig ?? { ativo: true }
+            ) as unknown as Prisma.InputJsonValue,
+          }
+        : {};
+
+    const logoUpdate: { logoUrl?: string | null } =
+      data.logoUrl !== undefined
+        ? { logoUrl: data.logoUrl?.trim() || null }
+        : {};
+
     const clinic = await prisma.clinic.update({
       where: { id },
       data: {
@@ -291,6 +462,9 @@ export async function PATCH(
         whatsapp: data.whatsapp,
         email: data.email?.trim() || null,
         subdomain: normalizeSubdomain(data.subdomain),
+        presentationSlug: resolvedPresentationSlug,
+        ...logoUpdate,
+        ...presentationConfigUpdate,
         status: data.status,
         activeDoctors: data.activeDoctors,
         planTier: data.planTier ?? official.tier,
@@ -323,6 +497,18 @@ export async function PATCH(
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       if (err.code === "P2002") {
+        const targetStr = Array.isArray(err.meta?.target)
+          ? err.meta.target.join(",")
+          : String(err.meta?.target ?? "");
+        if (targetStr.includes("presentation_slug")) {
+          return NextResponse.json(
+            {
+              error:
+                "Este slug de apresentação já está em uso por outra clínica.",
+            },
+            { status: 409 }
+          );
+        }
         return NextResponse.json(
           { error: "Este subdomínio já está vinculado a outra clínica." },
           { status: 409 }

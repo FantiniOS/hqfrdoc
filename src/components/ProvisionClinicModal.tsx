@@ -178,7 +178,7 @@ export function ProvisionClinicModal({
     setCorPrimaria(DEFAULT_PRIMARY_COLOR);
     setPickerColor(toColorPickerValue(DEFAULT_PRIMARY_COLOR));
     setWhatsapp(target.whatsapp?.trim() ?? "");
-    setLogoUrl("");
+    setLogoUrl(target.logoUrl?.trim() ?? "");
     setLogoResetKey((prev) => prev + 1);
     setDiretoriaNome(
       target.responsibleName?.trim() || target.legalRepName?.trim() || ""

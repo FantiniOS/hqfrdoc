@@ -161,6 +161,7 @@ export async function POST(request: Request) {
     platformTenantId: string | null;
     platformSlug: string | null;
     provisionedAt: Date | null;
+    logoUrl: string | null;
   } | null = null;
 
   // Pré-validação anti-duplicidade no banco do HQ antes de acionar a VPS
@@ -176,6 +177,7 @@ export async function POST(request: Request) {
           platformTenantId: true,
           platformSlug: true,
           provisionedAt: true,
+          logoUrl: true,
         },
       });
     } catch (dbErr) {
@@ -323,6 +325,9 @@ export async function POST(request: Request) {
             platformUrl: panelUrl,
             provisionedAt,
             status: nextStatus,
+            ...(!targetClinic.logoUrl && platformPayload.logo_url
+              ? { logoUrl: platformPayload.logo_url }
+              : {}),
           },
           select: {
             id: true,

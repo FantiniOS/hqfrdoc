@@ -13,6 +13,7 @@ import {
   parseDateInputToUTC,
 } from "@/lib/format";
 import { getOrCreateSettings } from "@/lib/hq-data";
+import { generateUniquePresentationSlug } from "@/lib/presentation-server";
 import { calculateOfficialPricing } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
 import {
@@ -413,10 +414,15 @@ export async function ensureContractForProposal(proposalId: string): Promise<{
             clinic.whatsapp.trim() === "(00) 00000-0000") &&
           Boolean(proposta.responsavelWhatsapp?.trim());
 
+        const ensuredPresentationSlug =
+          clinic.presentationSlug ||
+          (await generateUniquePresentationSlug(tx, clinic.name, clinic.id));
+
         clinic = await tx.clinic.update({
           where: { id: clinic.id },
           data: {
             legalName: clinic.legalName || proposta.clinicaNome,
+            presentationSlug: ensuredPresentationSlug,
             cnpj: clinic.cnpj || proposta.clinicaCnpj || null,
             legalRepName: clinic.legalRepName || proposta.responsavelNome,
             email: clinic.email || proposta.responsavelEmail || null,
@@ -450,10 +456,17 @@ export async function ensureContractForProposal(proposalId: string): Promise<{
           });
         }
       } else {
+        const presentationSlug = await generateUniquePresentationSlug(
+          tx,
+          proposta.clinicaNome
+        );
+
         clinic = await tx.clinic.create({
           data: {
             name: proposta.clinicaNome,
             legalName: proposta.clinicaNome,
+            presentationSlug,
+            presentationConfig: { ativo: true } as Prisma.InputJsonValue,
             cnpj: proposta.clinicaCnpj?.trim() || null,
             responsibleName: proposta.responsavelNome,
             legalRepName: proposta.responsavelNome,

@@ -24,6 +24,28 @@ function isAllowedPublicTokenRoute(pathname: string): boolean {
   return false;
 }
 
+function isAllowedPublicPresentationRoute(
+  pathname: string,
+  method: string
+): boolean {
+  // Páginas públicas do Hub de Apresentação (Mobile e Telão)
+  if (pathname === "/apresentacao" || pathname === "/apresentacao/telao") {
+    return true;
+  }
+  if (/^\/apresentacao\/[^/]+(?:\/telao)?$/.test(pathname)) {
+    return true;
+  }
+
+  // APIs públicas somente leitura (DTO estritamente filtrado LGPD)
+  const upper = method.toUpperCase();
+  if (upper === "GET" || upper === "HEAD") {
+    if (pathname === "/api/public/presentation") return true;
+    if (/^\/api\/public\/presentation\/[^/]+$/.test(pathname)) return true;
+  }
+
+  return false;
+}
+
 function isPartnerForbiddenApi(pathname: string, method: string): boolean {
   // Provisionamento e gestão multi-tenant na VPS — bloqueio total
   if (pathname.startsWith("/api/plataforma")) return true;
@@ -107,7 +129,11 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (PUBLIC_EXACT_APIS.has(pathname) || isAllowedPublicTokenRoute(pathname)) {
+  if (
+    PUBLIC_EXACT_APIS.has(pathname) ||
+    isAllowedPublicTokenRoute(pathname) ||
+    isAllowedPublicPresentationRoute(pathname, request.method)
+  ) {
     return NextResponse.next();
   }
 

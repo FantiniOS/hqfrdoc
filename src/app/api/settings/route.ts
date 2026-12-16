@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireAdminApiSession } from "@/lib/auth-server";
 import { getOrCreateSettings } from "@/lib/hq-data";
+import {
+  normalizeGlobalPresentationDefaults,
+  presentationDefaultsSchema,
+} from "@/lib/presentation";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +39,7 @@ const settingsSchema = z.object({
     .min(2, "Informe o horário de suporte.")
     .max(160)
     .default("Segunda a sexta, das 08h às 18h"),
+  presentationDefaults: presentationDefaultsSchema.optional(),
 });
 
 export async function GET() {
@@ -43,7 +49,14 @@ export async function GET() {
   try {
     const settings = await getOrCreateSettings();
     return NextResponse.json(
-      { settings },
+      {
+        settings: {
+          ...settings,
+          presentationDefaults: normalizeGlobalPresentationDefaults(
+            settings.presentationDefaults
+          ),
+        },
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
@@ -71,6 +84,11 @@ export async function PUT(request: Request) {
     }
 
     const data = parsed.data;
+    const normalizedPresentationDefaults =
+      data.presentationDefaults !== undefined
+        ? normalizeGlobalPresentationDefaults(data.presentationDefaults)
+        : undefined;
+
     const payload = {
       taxRatePercent: data.taxRatePercent,
       taxRegimeLabel: data.taxRegimeLabel,
@@ -89,6 +107,12 @@ export async function PUT(request: Request) {
       defaultSuspensionDays: data.defaultSuspensionDays,
       supportChannel: data.supportChannel,
       supportHours: data.supportHours,
+      ...(normalizedPresentationDefaults !== undefined
+        ? {
+            presentationDefaults:
+              normalizedPresentationDefaults as unknown as Prisma.InputJsonValue,
+          }
+        : {}),
     };
 
     const settings = await prisma.hqSettings.upsert({
@@ -100,7 +124,14 @@ export async function PUT(request: Request) {
       },
     });
 
-    return NextResponse.json({ settings });
+    return NextResponse.json({
+      settings: {
+        ...settings,
+        presentationDefaults: normalizeGlobalPresentationDefaults(
+          settings.presentationDefaults
+        ),
+      },
+    });
   } catch (err) {
     console.error("[api/settings PUT] Erro:", err);
     return NextResponse.json(

@@ -122,6 +122,11 @@ model Clinic {
   platformUrl        String?
   provisionedAt      DateTime?
 
+  // Hub de Apresentação Automático com QR Code
+  presentationSlug   String?      @unique @map("presentation_slug")
+  logoUrl            String?      @db.Text @map("logo_url")
+  presentationConfig Json?        @map("presentation_config")
+
   parceiroId         String?
   parceiro           User?        @relation(fields: [parceiroId], references: [id], onDelete: SetNull)
 
@@ -318,6 +323,9 @@ model HqSettings {
   defaultSuspensionDays     Int      @default(15)
   supportChannel            String   @default("WhatsApp")
   supportHours              String   @default("Segunda a sexta, das 08h às 18h")
+
+  // Padrões globais do Hub de Apresentação (QR Code)
+  presentationDefaults      Json?    @map("presentation_defaults")
 
   updatedAt                 DateTime @updatedAt
 }

@@ -13,6 +13,19 @@ import {
   parseDateInputToUTC,
 } from "@/lib/format";
 import { getOrCreateSettings } from "@/lib/hq-data";
+import {
+  LOGO_SERVER_MAX_DATA_URI_LENGTH,
+  validateLogoValue,
+} from "@/lib/logo";
+import {
+  clinicPresentationConfigSchema,
+  compactClinicPresentationConfigForStorage,
+  normalizeGlobalPresentationDefaults,
+} from "@/lib/presentation";
+import {
+  ensureMissingPresentationSlugsForClinics,
+  generateUniquePresentationSlug,
+} from "@/lib/presentation-server";
 import { calculateOfficialPricing } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
 
@@ -30,6 +43,25 @@ const ALL_CLINIC_STATUSES: ClinicStatus[] = [
 const optionalPositiveInt = z.preprocess(
   (val) => (val === "" || val === null || val === undefined ? null : Number(val)),
   z.number().int().min(1).max(60).nullable()
+);
+
+const optionalLogoSchema = z.preprocess(
+  (val) => (typeof val === "string" && val.trim() === "" ? null : val),
+  z
+    .string()
+    .trim()
+    .max(
+      LOGO_SERVER_MAX_DATA_URI_LENGTH,
+      "A imagem do logo excede o tamanho máximo permitido."
+    )
+    .superRefine((val, ctx) => {
+      const err = validateLogoValue(val);
+      if (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: err });
+      }
+    })
+    .nullable()
+    .optional()
 );
 
 const adminClinicPayloadSchema = z.object({
@@ -88,6 +120,9 @@ const adminClinicPayloadSchema = z.object({
   infraCostCents: z.coerce.number().int().min(0).default(0),
   technicalNotes: z.string().trim().optional().nullable(),
   parceiroId: z.string().trim().optional().nullable(),
+  presentationSlug: z.string().trim().max(80).optional().nullable(),
+  logoUrl: optionalLogoSchema,
+  presentationConfig: clinicPresentationConfigSchema.optional().nullable(),
   generateContract: z.boolean().optional().default(false),
 });
 
@@ -175,7 +210,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const [clinics, settings, partners] = await Promise.all([
+    const [rawClinics, settings, partners] = await Promise.all([
       prisma.clinic.findMany({
         where,
         include: {
@@ -220,11 +255,16 @@ export async function GET(request: Request) {
       }),
     ]);
 
+    const clinics = await ensureMissingPresentationSlugsForClinics(rawClinics);
+
     return NextResponse.json(
       {
         clinics,
         partners,
         defaultFidelityMonths: settings.defaultFidelityMonths,
+        presentationDefaults: normalizeGlobalPresentationDefaults(
+          settings.presentationDefaults
+        ),
       },
       { headers: { "Cache-Control": "no-store" } }
     );
@@ -267,6 +307,10 @@ export async function POST(request: Request) {
       const data = parsed.data;
       const official = calculateOfficialPricing(data.activeDoctors);
       const today = parseDateInputToUTC(getTodaySaoPaulo().ymd);
+      const presentationSlug = await generateUniquePresentationSlug(
+        prisma,
+        data.name
+      );
 
       const clinic = await prisma.clinic.create({
         data: {
@@ -277,6 +321,8 @@ export async function POST(request: Request) {
           whatsapp: data.whatsapp,
           email: data.email?.trim() || null,
           subdomain: null,
+          presentationSlug,
+          presentationConfig: { ativo: true } as Prisma.InputJsonValue,
           status: "PRE_CADASTRO",
           activeDoctors: data.activeDoctors,
           planTier: official.tier,
@@ -344,6 +390,14 @@ export async function POST(request: Request) {
       ? Math.max(0, Math.round(data.frdocPlusSetupCents))
       : 0;
 
+    const presentationSlug = await generateUniquePresentationSlug(
+      prisma,
+      data.presentationSlug?.trim() || data.name
+    );
+    const presentationConfig = compactClinicPresentationConfigForStorage(
+      data.presentationConfig ?? { ativo: true }
+    );
+
     const clinicCreateData = {
       name: data.name,
       legalName: data.legalName?.trim() || null,
@@ -355,6 +409,9 @@ export async function POST(request: Request) {
       whatsapp: data.whatsapp,
       email: data.email?.trim() || null,
       subdomain: normalizeSubdomain(data.subdomain),
+      presentationSlug,
+      logoUrl: data.logoUrl?.trim() || null,
+      presentationConfig: presentationConfig as unknown as Prisma.InputJsonValue,
       status: data.status,
       activeDoctors: data.activeDoctors,
       planTier: data.planTier ?? official.tier,
@@ -436,6 +493,15 @@ export async function POST(request: Request) {
       err instanceof Prisma.PrismaClientKnownRequestError &&
       err.code === "P2002"
     ) {
+      const targetStr = Array.isArray(err.meta?.target)
+        ? err.meta.target.join(",")
+        : String(err.meta?.target ?? "");
+      if (targetStr.includes("presentation_slug")) {
+        return NextResponse.json(
+          { error: "Este slug de apresentação já está em uso por outra clínica." },
+          { status: 409 }
+        );
+      }
       return NextResponse.json(
         { error: "Este subdomínio já está vinculado a outra clínica." },
         { status: 409 }

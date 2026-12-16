@@ -6,11 +6,19 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
   FileSignature,
   Loader2,
+  QrCode,
+  RotateCcw,
   Search,
+  Smartphone,
   UserCheck,
 } from "lucide-react";
+import { ClinicLogoUpload } from "@/components/ClinicLogoUpload";
 import { SlideOverDrawer } from "@/components/SlideOverDrawer";
 import {
   getClinicMissingContractFields,
@@ -29,6 +37,19 @@ import {
   parseBRLToCents,
   parseDateInputToUTC,
 } from "@/lib/format";
+import {
+  DEFAULT_PRESENTATION_ESPECIALIDADE,
+  getConfiguredPublicAppOrigin,
+  getPresentationHubPath,
+  getPresentationTelaoPath,
+  parseClinicPresentationConfig,
+  sanitizePresentationSlug,
+  sanitizePresentationSlugTyping,
+  sanitizeWhatsAppNumber,
+  SYSTEM_PRESENTATION_DEFAULTS,
+  type ClinicPresentationConfigOverride,
+  type PresentationGlobalDefaults,
+} from "@/lib/presentation";
 import {
   calculateOfficialPricing,
   CLINIC_STATUS_META,
@@ -92,6 +113,9 @@ export interface ClinicRecord {
   platformDbName?: string | null;
   platformUrl?: string | null;
   provisionedAt?: string | null;
+  presentationSlug?: string | null;
+  logoUrl?: string | null;
+  presentationConfig?: ClinicPresentationConfigOverride | null;
   parceiroId?: string | null;
   parceiro?: {
     id: string;
@@ -144,6 +168,7 @@ export function ClinicModal({
   clinic,
   partners: partnerOptions = [],
   defaultFidelityMonths = 12,
+  presentationDefaults = SYSTEM_PRESENTATION_DEFAULTS,
   onClose,
   onSaved,
 }: {
@@ -151,6 +176,7 @@ export function ClinicModal({
   clinic: ClinicRecord | null;
   partners?: PartnerOption[];
   defaultFidelityMonths?: number;
+  presentationDefaults?: PresentationGlobalDefaults;
   onClose: () => void;
   onSaved: (result?: ClinicSaveResult) => void;
 }) {
@@ -198,6 +224,26 @@ export function ClinicModal({
   const [parceiroId, setParceiroId] = useState<string>("");
   const [generateContractOnSave, setGenerateContractOnSave] = useState(false);
 
+  // Hub de Apresentação (QR Code) & Logo da Clínica
+  const [logoUrl, setLogoUrl] = useState("");
+  const [logoProcessing, setLogoProcessing] = useState(false);
+  const [presentationSlug, setPresentationSlug] = useState("");
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
+  const [presentationAtivo, setPresentationAtivo] = useState(true);
+  const [showHubAdvanced, setShowHubAdvanced] = useState(false);
+  const [hubEspecialidade, setHubEspecialidade] = useState(
+    DEFAULT_PRESENTATION_ESPECIALIDADE
+  );
+  const [hubWhatsappDemo, setHubWhatsappDemo] = useState("");
+  const [hubWhatsappDemoMsg, setHubWhatsappDemoMsg] = useState("");
+  const [hubCpfTeste, setHubCpfTeste] = useState("");
+  const [hubProntuarioUrl, setHubProntuarioUrl] = useState("");
+  const [hubExibirCredenciais, setHubExibirCredenciais] = useState(false);
+  const [hubDemoUsuario, setHubDemoUsuario] = useState("");
+  const [hubDemoSenha, setHubDemoSenha] = useState("");
+  const [hubWhatsappComercial, setHubWhatsappComercial] = useState("");
+  const [copiedHubLink, setCopiedHubLink] = useState(false);
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -212,8 +258,22 @@ export function ClinicModal({
     setCnpjMessage(null);
     setPartners([]);
     setGenerateContractOnSave(false);
+    setCopiedHubLink(false);
 
     if (clinic) {
+      const parsedHub = parseClinicPresentationConfig(clinic.presentationConfig);
+      const hasCustomOverrides = Boolean(
+        parsedHub.especialidade ||
+          parsedHub.whatsapp_demo_numero ||
+          parsedHub.whatsapp_demo_mensagem ||
+          parsedHub.cpf_teste_demo ||
+          parsedHub.prontuario_demo_url ||
+          parsedHub.exibir_credenciais_demo !== null ||
+          parsedHub.demo_usuario ||
+          parsedHub.demo_senha ||
+          parsedHub.whatsapp_comercial
+      );
+
       setName(clinic.name);
       setLegalName(clinic.legalName ?? "");
       setCnpj(clinic.cnpj ?? "");
@@ -254,6 +314,46 @@ export function ClinicModal({
       setInfraCostInput(centsToReaisString(clinic.infraCostCents));
       setTechnicalNotes(clinic.technicalNotes ?? "");
       setParceiroId(clinic.parceiroId ?? "");
+
+      setLogoUrl(clinic.logoUrl ?? "");
+      setPresentationSlug(
+        clinic.presentationSlug ?? sanitizePresentationSlug(clinic.name)
+      );
+      setSlugManuallyEdited(Boolean(clinic.presentationSlug));
+      setPresentationAtivo(parsedHub.ativo !== false);
+      setShowHubAdvanced(hasCustomOverrides);
+      setHubEspecialidade(
+        parsedHub.especialidade || DEFAULT_PRESENTATION_ESPECIALIDADE
+      );
+      setHubWhatsappDemo(
+        parsedHub.whatsapp_demo_numero ||
+          presentationDefaults.whatsapp_demo_numero
+      );
+      setHubWhatsappDemoMsg(
+        parsedHub.whatsapp_demo_mensagem ||
+          presentationDefaults.whatsapp_demo_mensagem
+      );
+      setHubCpfTeste(
+        parsedHub.cpf_teste_demo ?? presentationDefaults.cpf_teste_demo
+      );
+      setHubProntuarioUrl(
+        parsedHub.prontuario_demo_url ||
+          presentationDefaults.prontuario_demo_url
+      );
+      setHubExibirCredenciais(
+        typeof parsedHub.exibir_credenciais_demo === "boolean"
+          ? parsedHub.exibir_credenciais_demo
+          : presentationDefaults.exibir_credenciais_demo
+      );
+      setHubDemoUsuario(
+        parsedHub.demo_usuario ?? presentationDefaults.demo_usuario
+      );
+      setHubDemoSenha(
+        parsedHub.demo_senha ?? presentationDefaults.demo_senha
+      );
+      setHubWhatsappComercial(
+        parsedHub.whatsapp_comercial ?? presentationDefaults.whatsapp_comercial
+      );
     } else {
       const todayYmd = getTodaySaoPaulo().ymd;
       const nextYearYmd = dateToInputYMD(addOneYearUTC(parseDateInputToUTC(todayYmd)));
@@ -290,8 +390,23 @@ export function ClinicModal({
       setInfraCostInput("0,00");
       setTechnicalNotes("");
       setParceiroId("");
+
+      setLogoUrl("");
+      setPresentationSlug("");
+      setSlugManuallyEdited(false);
+      setPresentationAtivo(true);
+      setShowHubAdvanced(false);
+      setHubEspecialidade(DEFAULT_PRESENTATION_ESPECIALIDADE);
+      setHubWhatsappDemo(presentationDefaults.whatsapp_demo_numero);
+      setHubWhatsappDemoMsg(presentationDefaults.whatsapp_demo_mensagem);
+      setHubCpfTeste(presentationDefaults.cpf_teste_demo);
+      setHubProntuarioUrl(presentationDefaults.prontuario_demo_url);
+      setHubExibirCredenciais(presentationDefaults.exibir_credenciais_demo);
+      setHubDemoUsuario(presentationDefaults.demo_usuario);
+      setHubDemoSenha(presentationDefaults.demo_senha);
+      setHubWhatsappComercial(presentationDefaults.whatsapp_comercial);
     }
-  }, [open, clinic, defaultFidelityMonths]);
+  }, [open, clinic, defaultFidelityMonths, presentationDefaults]);
 
   const effectiveFidelityMonths = useMemo(() => {
     const parsed = Number.parseInt(fidelityMonthsInput, 10);
@@ -449,6 +564,57 @@ export function ClinicModal({
       ? Number.parseInt(setupInstallments.trim(), 10)
       : null;
 
+    // Salva apenas overrides que diferem dos padrões globais para preservar herança automática
+    const sameDigits = (a: string, b: string) =>
+      sanitizeWhatsAppNumber(a) === sanitizeWhatsAppNumber(b);
+
+    const presentationConfigPayload: ClinicPresentationConfigOverride = {
+      ativo: presentationAtivo,
+      especialidade:
+        hubEspecialidade.trim() &&
+        hubEspecialidade.trim().toLowerCase() !==
+          DEFAULT_PRESENTATION_ESPECIALIDADE.toLowerCase()
+          ? hubEspecialidade.trim()
+          : null,
+      whatsapp_demo_numero:
+        hubWhatsappDemo.trim() &&
+        !sameDigits(hubWhatsappDemo, presentationDefaults.whatsapp_demo_numero)
+          ? hubWhatsappDemo.trim()
+          : null,
+      whatsapp_demo_mensagem:
+        hubWhatsappDemoMsg.trim() &&
+        hubWhatsappDemoMsg.trim() !==
+          presentationDefaults.whatsapp_demo_mensagem.trim()
+          ? hubWhatsappDemoMsg.trim()
+          : null,
+      cpf_teste_demo:
+        hubCpfTeste.trim() !== presentationDefaults.cpf_teste_demo.trim()
+          ? hubCpfTeste.trim() || null
+          : null,
+      prontuario_demo_url:
+        hubProntuarioUrl.trim() &&
+        hubProntuarioUrl.trim().replace(/\/+$/, "") !==
+          presentationDefaults.prontuario_demo_url.trim().replace(/\/+$/, "")
+          ? hubProntuarioUrl.trim()
+          : null,
+      exibir_credenciais_demo:
+        hubExibirCredenciais !== presentationDefaults.exibir_credenciais_demo
+          ? hubExibirCredenciais
+          : null,
+      demo_usuario:
+        hubDemoUsuario.trim() !== presentationDefaults.demo_usuario.trim()
+          ? hubDemoUsuario.trim() || null
+          : null,
+      demo_senha:
+        hubDemoSenha.trim() !== presentationDefaults.demo_senha.trim()
+          ? hubDemoSenha.trim() || null
+          : null,
+      whatsapp_comercial:
+        !sameDigits(hubWhatsappComercial, presentationDefaults.whatsapp_comercial)
+          ? hubWhatsappComercial.trim() || null
+          : null,
+    };
+
     const payload = {
       name,
       legalName: legalName || null,
@@ -460,6 +626,9 @@ export function ClinicModal({
       whatsapp,
       email: email || null,
       subdomain: subdomain || null,
+      presentationSlug: presentationSlug.trim() || null,
+      logoUrl: logoUrl.trim() || null,
+      presentationConfig: presentationConfigPayload,
       status,
       activeDoctors,
       planTier: OFFICIAL_PLAN_BY_CODE[planCode].dbTier,
@@ -514,6 +683,42 @@ export function ClinicModal({
     }
   }
 
+  const effectivePresentationSlug = useMemo(() => {
+    const manual = presentationSlug.trim();
+    if (manual) return sanitizePresentationSlug(manual);
+    if (name.trim()) return sanitizePresentationSlug(name);
+    return "";
+  }, [presentationSlug, name]);
+
+  const savedClinicSlug = clinic?.presentationSlug?.trim() || "";
+
+  async function handleCopyHubUrl(slugToCopy: string) {
+    if (!slugToCopy) return;
+    const origin =
+      getConfiguredPublicAppOrigin() ||
+      (typeof window !== "undefined" ? window.location.origin : "");
+    const fullUrl = `${origin}${getPresentationHubPath(slugToCopy)}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedHubLink(true);
+      window.setTimeout(() => setCopiedHubLink(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  function handleRestoreGlobalHubDefaults() {
+    setHubEspecialidade(DEFAULT_PRESENTATION_ESPECIALIDADE);
+    setHubWhatsappDemo(presentationDefaults.whatsapp_demo_numero);
+    setHubWhatsappDemoMsg(presentationDefaults.whatsapp_demo_mensagem);
+    setHubCpfTeste(presentationDefaults.cpf_teste_demo);
+    setHubProntuarioUrl(presentationDefaults.prontuario_demo_url);
+    setHubExibirCredenciais(presentationDefaults.exibir_credenciais_demo);
+    setHubDemoUsuario(presentationDefaults.demo_usuario);
+    setHubDemoSenha(presentationDefaults.demo_senha);
+    setHubWhatsappComercial(presentationDefaults.whatsapp_comercial);
+  }
+
   const expectedSetupCents = isFounder ? 0 : officialPricing.setupFeeCents;
   const differsFromOfficial = officialPricing.isCustomPricing
     ? planCode !== officialPricing.planCode
@@ -540,7 +745,7 @@ export function ClinicModal({
           <button
             type="submit"
             form="clinic-drawer-form"
-            disabled={saving}
+            disabled={saving || logoProcessing}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
           >
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -640,7 +845,15 @@ export function ClinicModal({
                 type="text"
                 required
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  const nextName = e.target.value;
+                  setName(nextName);
+                  if (!isEditing && !slugManuallyEdited) {
+                    setPresentationSlug(
+                      nextName.trim() ? sanitizePresentationSlug(nextName) : ""
+                    );
+                  }
+                }}
                 placeholder="Clínica Endocardio"
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-500/15"
               />
@@ -1144,6 +1357,318 @@ export function ClinicModal({
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
               />
             </div>
+          </div>
+        </div>
+
+        {/* Seção 4: Hub de Apresentação (QR Code) & Logo */}
+        <div className="space-y-3.5 border-t border-[#E2E8F0] pt-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-[#64748B] uppercase">
+                <QrCode className="h-3.5 w-3.5 text-[#059669]" />
+                Hub de Apresentação (QR Code)
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[#64748B]">
+                Link mobile co-branded e tela de projeção com QR Code gerados automaticamente.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-[#64748B]">
+                {presentationAtivo ? "Link ativo" : "Pausado"}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={presentationAtivo}
+                aria-label="Ativar ou pausar link público de apresentação"
+                onClick={() => setPresentationAtivo((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  presentationAtivo ? "bg-[#059669]" : "bg-slate-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    presentationAtivo ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {/* Atalhos diretos (quando clínica já está salva) */}
+          {isEditing && savedClinicSlug && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
+              <a
+                href={getPresentationTelaoPath(savedClinicSlug)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+              >
+                <QrCode className="h-3.5 w-3.5 text-cyan-300" />
+                Abrir Telão (QR Code)
+              </a>
+              <a
+                href={getPresentationHubPath(savedClinicSlug)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-[#059669]"
+              >
+                <Smartphone className="h-3.5 w-3.5 text-[#059669]" />
+                Abrir Hub Mobile
+                <ExternalLink className="h-3 w-3 text-[#64748B]" />
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleCopyHubUrl(savedClinicSlug)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+              >
+                {copiedHubLink ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#059669]" />
+                    <span className="text-[#059669]">Link copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-[#64748B]" />
+                    <span>Copiar link</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Logo da Clínica */}
+          <ClinicLogoUpload
+            value={logoUrl}
+            onChange={setLogoUrl}
+            clinicName={name}
+            label="Logo da Clínica (exibida no Hub e Telão)"
+            optional
+            hadInitialLogo={Boolean(clinic?.logoUrl)}
+            disabled={saving}
+            onProcessingChange={setLogoProcessing}
+          />
+
+          {/* Opção alternativa: colar URL pública da logo */}
+          {!logoUrl.startsWith("data:") && (
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[#64748B]">
+                Ou informe uma URL direta da logo (opcional)
+              </label>
+              <input
+                type="text"
+                value={logoUrl}
+                onChange={(e) => setLogoUrl(e.target.value)}
+                placeholder="https://clinica.com.br/logo.png"
+                className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-mono text-xs text-[#0F172A] placeholder-slate-400 outline-none focus:border-[#059669]"
+              />
+            </div>
+          )}
+
+          {/* Slug automático editável */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                Slug Público da Apresentação
+              </label>
+              <div className="flex items-center overflow-hidden rounded-lg border border-[#E2E8F0] bg-white focus-within:border-[#059669] focus-within:ring-2 focus-within:ring-emerald-500/15">
+                <span className="border-r border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 font-mono text-xs text-[#64748B]">
+                  /apresentacao/
+                </span>
+                <input
+                  type="text"
+                  value={presentationSlug}
+                  onChange={(e) => {
+                    setSlugManuallyEdited(true);
+                    setPresentationSlug(
+                      sanitizePresentationSlugTyping(e.target.value)
+                    );
+                  }}
+                  placeholder={effectivePresentationSlug || "clinica-vida-endocrino"}
+                  className="min-w-0 flex-1 bg-white px-3 py-2 font-mono text-xs text-[#0F172A] placeholder-slate-400 outline-none"
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Gerado automaticamente a partir do nome da clínica (colisões recebem sufixo automático).
+              </p>
+            </div>
+          </div>
+
+          {/* Edição opcional dos campos do Hub (pré-preenchidos com os padrões globais) */}
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]">
+            <button
+              type="button"
+              onClick={() => setShowHubAdvanced((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-[#0F172A] transition hover:bg-slate-100/60"
+            >
+              <span>
+                Personalizar links, CPF de teste e credenciais demo (opcional)
+              </span>
+              {showHubAdvanced ? (
+                <ChevronUp className="h-4 w-4 text-[#64748B]" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-[#64748B]" />
+              )}
+            </button>
+
+            {showHubAdvanced && (
+              <div className="space-y-3 border-t border-[#E2E8F0] px-3.5 py-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#64748B]">
+                    Campos pré-preenchidos com os padrões globais de Configurações. Altere apenas se quiser sobrescrever para esta clínica.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRestoreGlobalHubDefaults}
+                    className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#059669] hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Padrões globais
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      Especialidade / Subtítulo
+                    </label>
+                    <input
+                      type="text"
+                      value={hubEspecialidade}
+                      onChange={(e) => setHubEspecialidade(e.target.value)}
+                      placeholder="Endocrinologia"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      CPF Fictício de Teste (Demo)
+                    </label>
+                    <input
+                      type="text"
+                      value={hubCpfTeste}
+                      onChange={(e) => setHubCpfTeste(e.target.value)}
+                      placeholder="000.000.000-00"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-mono-num text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      WhatsApp Demo (FRdoc Plus)
+                    </label>
+                    <input
+                      type="text"
+                      value={hubWhatsappDemo}
+                      onChange={(e) => setHubWhatsappDemo(e.target.value)}
+                      placeholder="553173008147"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-mono-num text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      WhatsApp Comercial (FRdoc)
+                    </label>
+                    <input
+                      type="text"
+                      value={hubWhatsappComercial}
+                      onChange={(e) => setHubWhatsappComercial(e.target.value)}
+                      placeholder="5531999999999"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-mono-num text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      Mensagem Inicial do WhatsApp Demo
+                    </label>
+                    <input
+                      type="text"
+                      value={hubWhatsappDemoMsg}
+                      onChange={(e) => setHubWhatsappDemoMsg(e.target.value)}
+                      placeholder="Olá! Quero testar a triagem da FRdoc."
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-medium text-[#0F172A]">
+                      URL do Prontuário Demo
+                    </label>
+                    <input
+                      type="text"
+                      value={hubProntuarioUrl}
+                      onChange={(e) => setHubProntuarioUrl(e.target.value)}
+                      placeholder="https://demo.frdoc.com.br"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 font-mono text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                    />
+                  </div>
+                </div>
+
+                {/* Credenciais opcionais de degustação */}
+                <div className="rounded-lg border border-[#E2E8F0] bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium text-[#0F172A]">
+                        Exibir credenciais de degustação no Hub
+                      </p>
+                      <p className="text-[11px] text-[#64748B]">
+                        Desativado por padrão. Quando desligado, usuário e senha nunca são trafegados na página pública.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hubExibirCredenciais}
+                      onClick={() => setHubExibirCredenciais((prev) => !prev)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        hubExibirCredenciais ? "bg-[#059669]" : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          hubExibirCredenciais
+                            ? "translate-x-5"
+                            : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {hubExibirCredenciais && (
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#E2E8F0] pt-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-[#0F172A]">
+                          Usuário Demo
+                        </label>
+                        <input
+                          type="text"
+                          value={hubDemoUsuario}
+                          onChange={(e) => setHubDemoUsuario(e.target.value)}
+                          placeholder="demo@frdoc.com.br"
+                          className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-[#0F172A]">
+                          Senha Demo
+                        </label>
+                        <input
+                          type="text"
+                          value={hubDemoSenha}
+                          onChange={(e) => setHubDemoSenha(e.target.value)}
+                          placeholder="Senha fictícia de degustação"
+                          className="w-full rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 font-mono text-xs text-[#0F172A] outline-none focus:border-[#059669]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
