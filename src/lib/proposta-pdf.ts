@@ -24,6 +24,7 @@ import {
   resolvePlanoComercial,
   SERVICOS_OPCIONAIS_CATALOGO,
   TABELA_PLANOS_OFICIAL,
+  type PropostaCalculoResultado,
   type ServicoOpcionalItem,
 } from "@/lib/proposta-pricing";
 
@@ -137,7 +138,8 @@ function wrapLines(
 }
 
 export async function generatePropostaPdfBytes(
-  proposta: PdfPropostaRecord
+  proposta: PdfPropostaRecord,
+  precomputedCalc?: PropostaCalculoResultado
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(
@@ -177,33 +179,52 @@ export async function generatePropostaPdfBytes(
   );
   const isEnterprise = plano.codigo === "ENTERPRISE";
 
-  const frdocPlusEnabled = Boolean(proposta.frdocPlusEnabled);
+  const frdocPlusEnabled = Boolean(
+    precomputedCalc?.frdocPlusEnabled ?? proposta.frdocPlusEnabled
+  );
   const frdocPlusMonthlyCents = frdocPlusEnabled
-    ? Math.max(0, Math.round(proposta.frdocPlusMonthlyCents ?? 0))
+    ? Math.max(
+        0,
+        Math.round(
+          precomputedCalc?.frdocPlusMonthlyCents ??
+            proposta.frdocPlusMonthlyCents ??
+            0
+        )
+      )
     : 0;
   const frdocPlusSetupCents = frdocPlusEnabled
-    ? Math.max(0, Math.round(proposta.frdocPlusSetupCents ?? 0))
+    ? Math.max(
+        0,
+        Math.round(
+          precomputedCalc?.frdocPlusSetupCents ??
+            proposta.frdocPlusSetupCents ??
+            0
+        )
+      )
     : 0;
-  const baseSetupFinalCents = Math.max(
-    0,
-    proposta.setupFinal - frdocPlusSetupCents
-  );
-  const baseMensalidadeFinalCents = Math.max(
-    0,
-    proposta.mensalidadeFinal - frdocPlusMonthlyCents
-  );
+  const baseSetupFinalCents =
+    precomputedCalc?.setupPlanoFinalCents ??
+    Math.max(0, proposta.setupFinal - frdocPlusSetupCents);
+  const baseMensalidadeFinalCents =
+    precomputedCalc?.mensalidadePlanoFinalCents ??
+    Math.max(0, proposta.mensalidadeFinal - frdocPlusMonthlyCents);
 
-  const calc = calcularPropostaFRdoc({
-    quantidadeMedicos: proposta.quantidadeMedicos,
-    modalidade,
-    clinicaFundadora: proposta.clinicaFundadora,
-    setupFinalOverrideCents: baseSetupFinalCents,
-    mensalidadeFinalOverrideCents: baseMensalidadeFinalCents,
-    frdocPlusEnabled,
-    frdocPlusMonthlyCents,
-    frdocPlusSetupCents,
-    servicosOpcionais: opcionaisSelecionados,
-  });
+  const calc =
+    precomputedCalc ??
+    calcularPropostaFRdoc({
+      quantidadeMedicos: proposta.quantidadeMedicos,
+      modalidade,
+      clinicaFundadora: proposta.clinicaFundadora,
+      setupFinalOverrideCents: baseSetupFinalCents,
+      mensalidadeFinalOverrideCents: baseMensalidadeFinalCents,
+      frdocPlusEnabled,
+      frdocPlusMonthlyCents,
+      frdocPlusSetupCents,
+      servicosOpcionais: opcionaisSelecionados,
+    });
+
+  const setupFinalTotalCents = calc.setupFinalCents;
+  const mensalidadeFinalTotalCents = calc.mensalidadeFinalCents;
 
   const isLegacyParcial = isLegacyFundadoraDescontoParcial(
     proposta.clinicaFundadora,
@@ -223,10 +244,11 @@ export async function generatePropostaPdfBytes(
     isEnterprise &&
     !isSetupAnualIsento &&
     !isCondicaoAbertura &&
-    proposta.setupFinal === 0;
-  const mensalidadeSobConsulta = isEnterprise && proposta.mensalidadeFinal === 0;
-  const valorAnualFinalCents = proposta.mensalidadeFinal * 12;
-  const setupParcela3xCents = Math.round(proposta.setupFinal / 3);
+    setupFinalTotalCents === 0;
+  const mensalidadeSobConsulta =
+    isEnterprise && mensalidadeFinalTotalCents === 0;
+  const valorAnualFinalCents = mensalidadeFinalTotalCents * 12;
+  const setupParcela3xCents = Math.round(setupFinalTotalCents / 3);
 
   const validadeDate = computeValidadeDate(
     proposta.dataEmissao,
@@ -645,26 +667,28 @@ export async function generatePropostaPdfBytes(
 
   const setupKpiValue = setupSobConsulta
     ? "Sob consulta"
-    : proposta.setupFinal === 0
+    : setupFinalTotalCents === 0
       ? "R$ 0,00 (Isento)"
-      : formatBRL(proposta.setupFinal);
+      : formatBRL(setupFinalTotalCents);
 
   const setupKpiSub =
     frdocPlusEnabled && frdocPlusSetupCents > 0 && baseSetupFinalCents === 0
       ? `Base isento + Plus ${formatBRL(frdocPlusSetupCents)}`
-      : isSetupAnualIsento
-        ? "Plano Anual (12 meses)"
-        : isCondicaoAbertura
-          ? "Abertura · Primeiras 5"
-          : isLegacyParcial
-            ? `Cond. especial (${proposta.formaPagamentoSetup})`
-            : setupSobConsulta
-              ? "Escopo personalizado"
-              : `Parcelável em até 3x`;
+      : frdocPlusEnabled && frdocPlusSetupCents > 0 && baseSetupFinalCents > 0
+        ? "Base + FRdoc Plus (até 3x)"
+        : isSetupAnualIsento
+          ? "Plano Anual (12 meses)"
+          : isCondicaoAbertura
+            ? "Abertura · Primeiras 5"
+            : isLegacyParcial
+              ? `Cond. especial (${proposta.formaPagamentoSetup})`
+              : setupSobConsulta
+                ? "Escopo personalizado"
+                : `Parcelável em até 3x`;
 
   const mensalKpiValue = mensalidadeSobConsulta
     ? "Sob consulta"
-    : `${formatBRL(proposta.mensalidadeFinal)}/mês`;
+    : `${formatBRL(mensalidadeFinalTotalCents)}/mês`;
 
   const mensalKpiSub = mensalidadeSobConsulta
     ? "Proposta sob medida"
@@ -1179,12 +1203,6 @@ export async function generatePropostaPdfBytes(
 
   // Sub-bloco D: Módulo Adicional FRdoc Plus (exibido somente quando ativado na proposta)
   if (frdocPlusEnabled) {
-    drawSubBlockHeader(
-      "D",
-      "Módulo Adicional FRdoc Plus (Recepção & Triagem WhatsApp Oficial — Meta Cloud API)",
-      C_EMERALD
-    );
-
     const plusScopeDesc = `${FRDOC_PLUS_META.escopoResumo} Ativação assistida das credenciais oficiais da Meta em conjunto com a clínica.`;
     const plusScopeNote =
       "Observação Meta Cloud API: respostas iniciadas pelo paciente na janela de 24h são isentas; eventuais cobranças diretas da Meta aplicam-se apenas a templates ativos fora da janela de 24h e são pagas diretamente pela clínica à Meta.";
@@ -1203,7 +1221,15 @@ export async function generatePropostaPdfBytes(
     const pBoxH =
       18 + pDescLines.length * 10.6 + 6 + pNoteLines.length * 10 + 10;
 
-    ensureSpace(pBoxH + 10);
+    // Garante cabeçalho "D" e card do FRdoc Plus sempre na mesma página (sem órfão)
+    ensureSpace(28 + pBoxH + 10);
+
+    drawSubBlockHeader(
+      "D",
+      "Módulo Adicional FRdoc Plus (Recepção & Triagem WhatsApp Oficial — Meta Cloud API)",
+      C_EMERALD
+    );
+
     page.drawRectangle({
       x: MARGIN_X,
       y: y - pBoxH,
@@ -1546,22 +1572,32 @@ export async function generatePropostaPdfBytes(
   const isMensalActive = modalidade === "MENSAL";
   const isAnualActive = modalidade === "ANUAL";
 
+  const mensalSetupTotalRef = isMensalActive
+    ? setupFinalTotalCents
+    : setupTabelaRef + frdocPlusSetupCents;
+
   const mensalSetupTxt = isCondicaoAbertura
-    ? `Setup: R$ 0,00 (Isento — Abertura / Primeiras 5)`
+    ? frdocPlusEnabled && frdocPlusSetupCents > 0
+      ? `Setup: Base R$ 0,00 + Plus ${formatBRL(frdocPlusSetupCents)}`
+      : `Setup: R$ 0,00 (Isento — Abertura / Primeiras 5)`
     : setupSobConsulta
       ? `Setup: Sob consulta`
-      : `Setup integral: ${formatBRL(isMensalActive ? proposta.setupFinal : setupTabelaRef)} (até 3x de ${formatBRL(Math.round((isMensalActive ? proposta.setupFinal : setupTabelaRef) / 3))})`;
+      : `Setup: ${formatBRL(mensalSetupTotalRef)} (até 3x de ${formatBRL(Math.round(mensalSetupTotalRef / 3))})`;
   const mensalRecTxt = mensalidadeSobConsulta
     ? `Mensalidade: Sob consulta`
-    : `Mensalidade cheia: ${formatBRL(proposta.mensalidadeFinal)}/mês`;
+    : frdocPlusEnabled
+      ? `Mensalidade consolidada: ${formatBRL(mensalidadeFinalTotalCents)}/mês`
+      : `Mensalidade cheia: ${formatBRL(mensalidadeFinalTotalCents)}/mês`;
 
   const anualSetupTxt =
-    setupTabelaRef > 0
-      ? `Setup: R$ 0,00 (Isenção total — economia de ${formatBRL(setupTabelaRef)})`
-      : `Setup: R$ 0,00 (Isenção total na fidelidade 12 meses)`;
+    frdocPlusEnabled && frdocPlusSetupCents > 0
+      ? `Setup: Base R$ 0,00 + Plus ${formatBRL(frdocPlusSetupCents)}`
+      : setupTabelaRef > 0
+        ? `Setup: R$ 0,00 (Isento · economia ${formatBRL(setupTabelaRef)})`
+        : `Setup: R$ 0,00 (Isenção total na fidelidade 12 meses)`;
   const anualRecTxt = mensalidadeSobConsulta
     ? `Plano Anual: Sob consulta`
-    : `Anual: ${formatBRL(valorAnualFinalCents)}/ano (12x ${formatBRL(proposta.mensalidadeFinal)})`;
+    : `Anual: ${formatBRL(valorAnualFinalCents)}/ano (12x ${formatBRL(mensalidadeFinalTotalCents)})`;
 
   const modalidadeCards = [
     {
@@ -1619,17 +1655,23 @@ export async function generatePropostaPdfBytes(
       font: fontBold,
       color: C_NAVY,
     });
-    page.drawText(sanitizeWinAnsi(mc.line1).slice(0, 52), {
+    const line1Clean = sanitizeWinAnsi(mc.line1);
+    const line1Size =
+      fontBold.widthOfTextAtSize(line1Clean, 7.6) <= modCardW - 20 ? 7.6 : 7.0;
+    page.drawText(line1Clean, {
       x: mx + 10,
       y: y - 40,
-      size: 7.7,
+      size: line1Size,
       font: fontBold,
       color: mc.active ? C_EMERALD_DARK : C_SLATE_700,
     });
-    page.drawText(sanitizeWinAnsi(mc.line2).slice(0, 52), {
+    const line2Clean = sanitizeWinAnsi(mc.line2);
+    const line2Size =
+      fontBold.widthOfTextAtSize(line2Clean, 7.7) <= modCardW - 20 ? 7.7 : 7.1;
+    page.drawText(line2Clean, {
       x: mx + 10,
       y: y - 52,
-      size: 7.8,
+      size: line2Size,
       font: fontBold,
       color: C_NAVY,
     });
@@ -1691,6 +1733,15 @@ export async function generatePropostaPdfBytes(
     );
 
     const colW3 = (CONTENT_WIDTH - 36) / 3;
+    const baseSetupLabel =
+      isEnterprise &&
+      !isSetupAnualIsento &&
+      !isCondicaoAbertura &&
+      baseSetupFinalCents === 0
+        ? "Setup: Sob consulta"
+        : baseSetupFinalCents === 0 && (isSetupAnualIsento || isCondicaoAbertura)
+          ? "Setup: R$ 0,00 (Isento)"
+          : `Setup: ${formatBRL(baseSetupFinalCents)}`;
     const plusCols = [
       {
         label: `Plano Base (${plano.nome})`,
@@ -1698,12 +1749,15 @@ export async function generatePropostaPdfBytes(
           isEnterprise && baseMensalidadeFinalCents === 0
             ? "Sob consulta"
             : `${formatBRL(baseMensalidadeFinalCents)}/mês`,
-        line2: `Setup: ${baseSetupFinalCents === 0 && (isSetupAnualIsento || isCondicaoAbertura) ? "R$ 0,00 (Isento)" : formatBRL(baseSetupFinalCents)}`,
+        line2: baseSetupLabel,
         color: C_NAVY,
       },
       {
         label: "Módulo FRdoc Plus",
-        line1: `+ ${formatBRL(frdocPlusMonthlyCents)}/mês`,
+        line1:
+          frdocPlusMonthlyCents > 0
+            ? `+ ${formatBRL(frdocPlusMonthlyCents)}/mês`
+            : "R$ 0,00/mês (Cortesia)",
         line2:
           frdocPlusSetupCents > 0
             ? `Setup Plus: + ${formatBRL(frdocPlusSetupCents)}`
@@ -1714,8 +1768,14 @@ export async function generatePropostaPdfBytes(
         label: "Total Consolidado",
         line1: mensalidadeSobConsulta
           ? "Sob consulta"
-          : `${formatBRL(proposta.mensalidadeFinal)}/mês`,
-        line2: `Setup Total: ${setupSobConsulta ? "Sob consulta" : formatBRL(proposta.setupFinal)}`,
+          : `${formatBRL(mensalidadeFinalTotalCents)}/mês`,
+        line2: `Setup Total: ${
+          setupSobConsulta
+            ? "Sob consulta"
+            : setupFinalTotalCents === 0
+              ? "R$ 0,00 (Isento)"
+              : formatBRL(setupFinalTotalCents)
+        }`,
         color: C_NAVY,
       },
     ];
@@ -1818,15 +1878,20 @@ export async function generatePropostaPdfBytes(
         color: C_SLATE_500,
       },
       {
-        label: "Setup Condição Abertura",
+        label:
+          frdocPlusEnabled && frdocPlusSetupCents > 0
+            ? "Setup Plano Base (Abertura)"
+            : "Setup Condição Abertura",
         val: "R$ 0,00 (Isenção 100%)",
         color: C_EMERALD_DARK,
       },
       {
-        label: "Mensalidade (Sem Desconto)",
+        label: frdocPlusEnabled
+          ? "Mensalidade Consolidada"
+          : "Mensalidade (Sem Desconto)",
         val: mensalidadeSobConsulta
           ? "Sob consulta"
-          : `${formatBRL(proposta.mensalidadeFinal)}/mês`,
+          : `${formatBRL(mensalidadeFinalTotalCents)}/mês`,
         color: C_NAVY,
       },
     ];
@@ -2211,22 +2276,22 @@ export async function generatePropostaPdfBytes(
       : "Nenhum serviço opcional contratado nesta etapa";
 
   let setupResumoAceite: string;
-  if (isSetupAnualIsento && proposta.setupFinal === 0) {
+  if (isSetupAnualIsento && setupFinalTotalCents === 0) {
     setupResumoAceite =
       setupTabelaRef > 0
         ? `R$ 0,00 — Isenção total no Plano Anual / Fidelidade 12 meses (economia de ${formatBRL(setupTabelaRef)})`
         : "R$ 0,00 — Isenção total no Plano Anual / Fidelidade 12 meses";
   } else if (isSetupAnualIsento && frdocPlusEnabled && frdocPlusSetupCents > 0) {
-    setupResumoAceite = `${formatBRL(proposta.setupFinal)} (Plano Base R$ 0,00 isento no Plano Anual + Setup FRdoc Plus: ${formatBRL(frdocPlusSetupCents)})`;
-  } else if (isCondicaoAbertura && proposta.setupFinal === 0) {
+    setupResumoAceite = `${formatBRL(setupFinalTotalCents)} (Plano Base R$ 0,00 isento no Plano Anual + Setup FRdoc Plus: ${formatBRL(frdocPlusSetupCents)})`;
+  } else if (isCondicaoAbertura && setupFinalTotalCents === 0) {
     setupResumoAceite =
       setupTabelaRef > 0
         ? `R$ 0,00 — Isento pela Condição Especial Abertura / Primeiras 5 Clínicas (de ${formatBRL(setupTabelaRef)} por R$ 0,00 no plano mensal mediante depoimento e autorização de referência)`
         : "R$ 0,00 — Isento pela Condição Especial Abertura / Primeiras 5 Clínicas (mediante depoimento e autorização de referência)";
   } else if (isCondicaoAbertura && frdocPlusEnabled && frdocPlusSetupCents > 0) {
-    setupResumoAceite = `${formatBRL(proposta.setupFinal)} (Plano Base R$ 0,00 pela Condição Abertura + Setup FRdoc Plus: ${formatBRL(frdocPlusSetupCents)})`;
+    setupResumoAceite = `${formatBRL(setupFinalTotalCents)} (Plano Base R$ 0,00 pela Condição Abertura + Setup FRdoc Plus: ${formatBRL(frdocPlusSetupCents)})`;
   } else if (isLegacyParcial) {
-    setupResumoAceite = `${formatBRL(proposta.setupFinal)} — Condição especial aplicada (de ${formatBRL(proposta.setupTabela)}) · Pagamento: ${proposta.formaPagamentoSetup}`;
+    setupResumoAceite = `${formatBRL(setupFinalTotalCents)} — Condição especial aplicada (de ${formatBRL(proposta.setupTabela)}) · Pagamento: ${proposta.formaPagamentoSetup}`;
   } else if (setupSobConsulta) {
     setupResumoAceite = "Sob consulta (escopo Enterprise personalizado)";
   } else {
@@ -2234,7 +2299,7 @@ export async function generatePropostaPdfBytes(
       frdocPlusEnabled && frdocPlusSetupCents > 0
         ? ` · Plano Base ${formatBRL(baseSetupFinalCents)} + FRdoc Plus ${formatBRL(frdocPlusSetupCents)}`
         : "";
-    setupResumoAceite = `${formatBRL(proposta.setupFinal)} · Parcelável em até 3x de ${formatBRL(setupParcela3xCents)} · ${proposta.formaPagamentoSetup}${plusSetupSuffix}`;
+    setupResumoAceite = `${formatBRL(setupFinalTotalCents)} · Parcelável em até 3x de ${formatBRL(setupParcela3xCents)} · ${proposta.formaPagamentoSetup}${plusSetupSuffix}`;
   }
 
   let mensalidadeResumoAceite: string;
@@ -2244,12 +2309,12 @@ export async function generatePropostaPdfBytes(
     const plusMonthlySuffix = frdocPlusEnabled
       ? ` · Plano Base ${formatBRL(baseMensalidadeFinalCents)}/mês + FRdoc Plus ${formatBRL(frdocPlusMonthlyCents)}/mês`
       : "";
-    mensalidadeResumoAceite = `${formatBRL(valorAnualFinalCents)}/ano (12x de ${formatBRL(proposta.mensalidadeFinal)}/mês · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")}${plusMonthlySuffix})`;
+    mensalidadeResumoAceite = `${formatBRL(valorAnualFinalCents)}/ano (12x de ${formatBRL(mensalidadeFinalTotalCents)}/mês · Venc. dia ${String(proposta.diaVencimento).padStart(2, "0")}${plusMonthlySuffix})`;
   } else {
     const plusMonthlySuffix = frdocPlusEnabled
       ? ` · Plano Base ${formatBRL(baseMensalidadeFinalCents)} + FRdoc Plus ${formatBRL(frdocPlusMonthlyCents)}`
       : "";
-    mensalidadeResumoAceite = `${formatBRL(proposta.mensalidadeFinal)}/mês (${frdocPlusEnabled ? "total consolidado" : "mensalidade cheia"}) · Venc. todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico${plusMonthlySuffix}`;
+    mensalidadeResumoAceite = `${formatBRL(mensalidadeFinalTotalCents)}/mês (${frdocPlusEnabled ? "total consolidado" : "mensalidade cheia"}) · Venc. todo dia ${String(proposta.diaVencimento).padStart(2, "0")} · Média ${formatBRL(calc.valorMedioPorMedicoCents)}/médico${plusMonthlySuffix}`;
   }
 
   const aceiteRows: Array<[string, string]> = [

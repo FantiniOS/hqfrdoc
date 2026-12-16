@@ -599,11 +599,11 @@ export function PropostaEditorClient({
     setSetupManual(false);
     setMensalidadeManual(false);
     setSetupInput(
-      formatPriceInputForCalc(auto.setupFinalCents, auto.setupSobConsulta)
+      formatPriceInputForCalc(auto.setupPlanoFinalCents, auto.setupSobConsulta)
     );
     setMensalidadeInput(
       formatPriceInputForCalc(
-        auto.mensalidadeFinalCents,
+        auto.mensalidadePlanoFinalCents,
         auto.mensalidadeSobConsulta
       )
     );
@@ -656,7 +656,10 @@ export function PropostaEditorClient({
     }
   }
 
-  async function handleSave(pdfAction: "none" | "download" | "inline" = "none") {
+  async function handleSave(
+    pdfAction: "none" | "download" | "inline" = "none",
+    options?: { stayOnPage?: boolean }
+  ) {
     setError(null);
     if (clinicaNome.trim().length < 2) {
       setError("Informe o nome da clínica contratante.");
@@ -666,6 +669,11 @@ export function PropostaEditorClient({
       setError("Informe o nome do responsável / diretoria.");
       return;
     }
+
+    // Abre a aba de visualização sincronamente dentro do gesto do usuário
+    // para evitar bloqueio de pop-up após o await do salvamento.
+    const previewWindow =
+      pdfAction === "inline" ? window.open("", "_blank") : null;
 
     setSaving(true);
     try {
@@ -713,6 +721,9 @@ export function PropostaEditorClient({
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
+        if (previewWindow && !previewWindow.closed) {
+          previewWindow.close();
+        }
         setError(data.error ?? "Erro ao salvar proposta comercial.");
         return;
       }
@@ -728,23 +739,37 @@ export function PropostaEditorClient({
           // ignora erro de storage
         }
       }
+
+      const cacheBust = Date.now();
       if (pdfAction === "download" && savedId) {
-        window.open(
-          `/api/propostas/${savedId}/pdf`,
-          "_blank",
-          "noopener,noreferrer"
-        );
+        const pdfDownloadUrl = `/api/propostas/${savedId}/pdf?t=${cacheBust}`;
+        const link = document.createElement("a");
+        link.href = pdfDownloadUrl;
+        link.rel = "noopener noreferrer";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
       } else if (pdfAction === "inline" && savedId) {
-        window.open(
-          `/api/propostas/${savedId}/pdf?inline=1`,
-          "_blank",
-          "noopener,noreferrer"
-        );
+        const pdfInlineUrl = `/api/propostas/${savedId}/pdf?inline=1&t=${cacheBust}`;
+        if (previewWindow && !previewWindow.closed) {
+          previewWindow.location.href = pdfInlineUrl;
+        } else {
+          window.open(pdfInlineUrl, "_blank", "noopener,noreferrer");
+        }
+      } else if (previewWindow && !previewWindow.closed) {
+        previewWindow.close();
       }
 
-      router.push("/propostas");
-      router.refresh();
+      if (options?.stayOnPage && isEditing) {
+        router.refresh();
+      } else {
+        router.push("/propostas");
+        router.refresh();
+      }
     } catch {
+      if (previewWindow && !previewWindow.closed) {
+        previewWindow.close();
+      }
       setError("Falha de comunicação com o servidor.");
     } finally {
       setSaving(false);
@@ -838,22 +863,34 @@ export function PropostaEditorClient({
         <div className="flex flex-wrap items-center gap-2">
           {isEditing && initialProposta && (
             <>
-              <a
-                href={`/api/propostas/${initialProposta.id}/pdf?inline=1`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave("inline", { stayOnPage: true })}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60"
               >
-                <Printer className="h-3.5 w-3.5 text-[#64748B]" />
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#64748B]" />
+                ) : (
+                  <Printer className="h-3.5 w-3.5 text-[#64748B]" />
+                )}
                 Visualizar / Imprimir
-              </a>
-              <a
-                href={`/api/propostas/${initialProposta.id}/pdf`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50"
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() =>
+                  void handleSave("download", { stayOnPage: true })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-60"
               >
-                <Download className="h-3.5 w-3.5 text-[#059669]" />
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#059669]" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 text-[#059669]" />
+                )}
                 Baixar PDF
-              </a>
+              </button>
             </>
           )}
 
@@ -1630,8 +1667,11 @@ export function PropostaEditorClient({
                 </p>
               </div>
 
-              <label className="inline-flex shrink-0 cursor-pointer items-center gap-2.5 self-start sm:self-center">
-                <span className="text-xs font-medium text-[#0F172A]">
+              <div className="inline-flex shrink-0 items-center gap-2.5 self-start sm:self-center">
+                <span
+                  onClick={() => setFrdocPlusEnabled((prev) => !prev)}
+                  className="cursor-pointer select-none text-xs font-medium text-[#0F172A]"
+                >
                   Incluir FRdoc Plus nesta proposta
                 </span>
                 <button
@@ -1640,7 +1680,7 @@ export function PropostaEditorClient({
                   aria-checked={frdocPlusEnabled}
                   aria-label="Incluir FRdoc Plus nesta proposta"
                   onClick={() => setFrdocPlusEnabled((prev) => !prev)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
                     frdocPlusEnabled ? "bg-[#059669]" : "bg-slate-200"
                   }`}
                 >
@@ -1650,7 +1690,7 @@ export function PropostaEditorClient({
                     }`}
                   />
                 </button>
-              </label>
+              </div>
             </div>
 
             {frdocPlusEnabled && (
