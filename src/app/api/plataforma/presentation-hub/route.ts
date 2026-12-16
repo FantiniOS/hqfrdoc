@@ -33,6 +33,8 @@ export async function GET() {
           cpfTeste: h.cpfTeste,
           pwaUrlOverride: h.pwaUrlOverride,
           exibirAcessoPwaTeste: h.exibirAcessoPwaTeste,
+          pwaCpfTeste: h.pwaCpfTeste,
+          pwaDataNascimentoTeste: h.pwaDataNascimentoTeste,
           pwaTesteLabel: h.pwaTesteLabel,
           pwaTesteValor: h.pwaTesteValor,
           updatedAt: h.updatedAt.toISOString(),

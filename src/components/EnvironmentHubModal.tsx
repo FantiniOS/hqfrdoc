@@ -19,11 +19,14 @@ import { DEFAULT_PRIMARY_COLOR, normalizeHexColor } from "@/lib/color";
 import type { PlatformTenant } from "@/lib/platform-api";
 import {
   DEFAULT_DEMO_WHATSAPP_NUMBER,
+  formatBirthDateDisplay,
+  formatBirthDateInput,
   getConfiguredPublicAppOrigin,
   getDefaultEnvironmentPwaUrl,
   getPresentationHubPath,
   getPresentationTelaoPath,
   resolveEffectiveEnvironmentWhatsApp,
+  resolveEffectivePwaCpf,
   SYSTEM_PRESENTATION_DEFAULTS,
   type EnvironmentPresentationHubRecord,
   type PresentationGlobalDefaults,
@@ -82,8 +85,8 @@ export function EnvironmentHubModal({
   const [showPwaOverride, setShowPwaOverride] = useState(false);
   const [pwaUrlOverride, setPwaUrlOverride] = useState("");
   const [exibirAcessoPwaTeste, setExibirAcessoPwaTeste] = useState(false);
-  const [pwaTesteLabel, setPwaTesteLabel] = useState("");
-  const [pwaTesteValor, setPwaTesteValor] = useState("");
+  const [pwaCpfTeste, setPwaCpfTeste] = useState("");
+  const [pwaDataNascimentoTeste, setPwaDataNascimentoTeste] = useState("");
   const [liveDefaults, setLiveDefaults] =
     useState<PresentationGlobalDefaults>(globalDefaults);
 
@@ -100,8 +103,10 @@ export function EnvironmentHubModal({
       setPwaUrlOverride(overrideVal);
       setShowPwaOverride(Boolean(overrideVal));
       setExibirAcessoPwaTeste(Boolean(hub?.exibirAcessoPwaTeste));
-      setPwaTesteLabel(hub?.pwaTesteLabel ?? "");
-      setPwaTesteValor(hub?.pwaTesteValor ?? "");
+      setPwaCpfTeste(hub?.pwaCpfTeste ?? "");
+      setPwaDataNascimentoTeste(
+        formatBirthDateDisplay(hub?.pwaDataNascimentoTeste) ?? ""
+      );
     };
 
     setError(null);
@@ -151,6 +156,9 @@ export function EnvironmentHubModal({
     whatsappNumero,
     tenant.whatsapp
   );
+  const previewPwaCpf = resolveEffectivePwaCpf(pwaCpfTeste, cpfTeste);
+  const previewPwaBirth = formatBirthDateDisplay(pwaDataNascimentoTeste);
+  const isPwaCpfInherited = !pwaCpfTeste.trim() && Boolean(cpfTeste.trim());
 
   async function handleCopyHubUrl() {
     const origin =
@@ -185,8 +193,8 @@ export function EnvironmentHubModal({
               ? pwaUrlOverride.trim() || null
               : null,
             exibirAcessoPwaTeste,
-            pwaTesteLabel: pwaTesteLabel.trim() || null,
-            pwaTesteValor: pwaTesteValor.trim() || null,
+            pwaCpfTeste: pwaCpfTeste.trim() || null,
+            pwaDataNascimentoTeste: pwaDataNascimentoTeste.trim() || null,
           }),
         }
       );
@@ -490,18 +498,17 @@ export function EnvironmentHubModal({
               )}
             </div>
 
-            {/* Acesso opcional de degustação ao PWA do Paciente */}
+            {/* Dados de acesso ao PWA do Paciente (Telão e Celular) */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                     <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-                    Exibir acesso de degustação do PWA do Paciente
+                    Dados de acesso ao PWA do Paciente (Telão e Celular)
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
-                    Opcional. Exibe código/acesso fictício com cópia em 1 toque
-                    no card do PWA do Paciente para facilitar o teste no
-                    celular.
+                    Exibe CPF fictício e Data de nascimento no Passo 3 do Telão
+                    e no Card 2 do Hub Mobile com cópia em 1 toque.
                   </p>
                 </div>
 
@@ -509,6 +516,7 @@ export function EnvironmentHubModal({
                   type="button"
                   role="switch"
                   aria-checked={exibirAcessoPwaTeste}
+                  aria-label="Exibir dados de acesso ao PWA do Paciente"
                   onClick={() => setExibirAcessoPwaTeste((prev) => !prev)}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                     exibirAcessoPwaTeste ? "bg-[#059669]" : "bg-slate-300"
@@ -525,30 +533,77 @@ export function EnvironmentHubModal({
               </div>
 
               {exibirAcessoPwaTeste && (
-                <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-slate-200 pt-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-700">
-                      Rótulo do Campo
-                    </label>
-                    <input
-                      type="text"
-                      value={pwaTesteLabel}
-                      onChange={(e) => setPwaTesteLabel(e.target.value)}
-                      placeholder="Ex.: Código de acesso / CPF"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-[#059669]"
-                    />
+                <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                        CPF do PWA{" "}
+                        <span className="font-normal text-slate-400">
+                          (opcional)
+                        </span>
+                      </label>
+                      <input
+                        type="text"
+                        value={pwaCpfTeste}
+                        onChange={(e) => setPwaCpfTeste(e.target.value)}
+                        placeholder="Mesmo CPF de teste do WhatsApp (deixe vazio para reutilizar)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-num text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-[#059669]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-700">
+                        Data de nascimento
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={pwaDataNascimentoTeste}
+                        onChange={(e) =>
+                          setPwaDataNascimentoTeste(
+                            formatBirthDateInput(e.target.value)
+                          )
+                        }
+                        placeholder="DD/MM/AAAA (ex.: 15/03/1985)"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-num text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-[#059669]"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-700">
-                      Código / Acesso Fictício
-                    </label>
-                    <input
-                      type="text"
-                      value={pwaTesteValor}
-                      onChange={(e) => setPwaTesteValor(e.target.value)}
-                      placeholder="Ex.: 123456 ou 000.000.000-00"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-[#059669]"
-                    />
+
+                  {/* Prévia discreta de como será exibido no Telão e no Celular */}
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
+                    <p className="font-semibold text-slate-800">
+                      Prévia de exibição (Telão e Celular):
+                    </p>
+                    {previewPwaCpf || previewPwaBirth ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num">
+                        <span>
+                          <span className="font-sans text-slate-400">CPF:</span>{" "}
+                          <strong className="text-slate-900">
+                            {previewPwaCpf ?? "—"}
+                          </strong>
+                          {isPwaCpfInherited && (
+                            <span className="ml-1 font-sans text-[10px] text-[#059669]">
+                              (herdado do WhatsApp)
+                            </span>
+                          )}
+                        </span>
+                        <span>
+                          <span className="font-sans text-slate-400">
+                            Data de nascimento:
+                          </span>{" "}
+                          <strong className="text-slate-900">
+                            {previewPwaBirth ?? "—"}
+                          </strong>
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 text-amber-700">
+                        Preencha o CPF (acima ou no campo CPF fictício de teste)
+                        e/ou a Data de nascimento para exibir no Telão e no Hub
+                        Mobile.
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

@@ -3,6 +3,7 @@ import { requireAdminApiSession } from "@/lib/auth-server";
 import { getOrCreateSettings } from "@/lib/hq-data";
 import {
   environmentHubUpdateSchema,
+  formatBirthDateDisplay,
   getDefaultEnvironmentPwaUrl,
   isValidEnvironmentSlug,
   normalizeGlobalPresentationDefaults,
@@ -48,6 +49,8 @@ export async function GET(
               cpfTeste: hub.cpfTeste,
               pwaUrlOverride: hub.pwaUrlOverride,
               exibirAcessoPwaTeste: hub.exibirAcessoPwaTeste,
+              pwaCpfTeste: hub.pwaCpfTeste,
+              pwaDataNascimentoTeste: hub.pwaDataNascimentoTeste,
               pwaTesteLabel: hub.pwaTesteLabel,
               pwaTesteValor: hub.pwaTesteValor,
               updatedAt: hub.updatedAt.toISOString(),
@@ -120,8 +123,16 @@ export async function PUT(
       cpfTeste: data.cpfTeste ?? null,
       pwaUrlOverride: finalPwaOverride,
       exibirAcessoPwaTeste: data.exibirAcessoPwaTeste,
-      pwaTesteLabel: data.pwaTesteLabel ?? null,
-      pwaTesteValor: data.pwaTesteValor ?? null,
+      pwaCpfTeste: data.pwaCpfTeste ?? null,
+      pwaDataNascimentoTeste: data.pwaDataNascimentoTeste
+        ? formatBirthDateDisplay(data.pwaDataNascimentoTeste)
+        : null,
+      ...(data.pwaTesteLabel !== undefined
+        ? { pwaTesteLabel: data.pwaTesteLabel }
+        : {}),
+      ...(data.pwaTesteValor !== undefined
+        ? { pwaTesteValor: data.pwaTesteValor }
+        : {}),
     };
 
     const hub = await prisma.environmentPresentationHub.upsert({
@@ -143,6 +154,8 @@ export async function PUT(
           cpfTeste: hub.cpfTeste,
           pwaUrlOverride: hub.pwaUrlOverride,
           exibirAcessoPwaTeste: hub.exibirAcessoPwaTeste,
+          pwaCpfTeste: hub.pwaCpfTeste,
+          pwaDataNascimentoTeste: hub.pwaDataNascimentoTeste,
           pwaTesteLabel: hub.pwaTesteLabel,
           pwaTesteValor: hub.pwaTesteValor,
           updatedAt: hub.updatedAt.toISOString(),

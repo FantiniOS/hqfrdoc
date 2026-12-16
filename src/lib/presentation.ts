@@ -35,20 +35,18 @@ export interface EnvironmentPresentationHubRecord {
   cpfTeste: string | null;
   pwaUrlOverride: string | null;
   exibirAcessoPwaTeste: boolean;
-  pwaTesteLabel: string | null;
-  pwaTesteValor: string | null;
+  pwaCpfTeste: string | null;
+  pwaDataNascimentoTeste: string | null;
+  pwaTesteLabel?: string | null;
+  pwaTesteValor?: string | null;
   updatedAt?: string;
-}
-
-export interface PublicPwaTestAccessDto {
-  label: string;
-  valor: string;
 }
 
 /**
  * DTO público estritamente filtrado (LGPD / Blindagem Comercial e Técnica).
  * - Nunca trafega db_name, painel médico/prontuário, credenciais de painel, valores comerciais,
  *   contratos, CNPJ, CPF real, e-mails, telefones privados ou chaves internas.
+ * - Quando `exibirAcessoPwaTeste` for `false`, `pwaCpf` e `pwaDataNascimento` são sempre `null`.
  */
 export interface PublicEnvironmentPresentationDto {
   slug: string;
@@ -59,7 +57,9 @@ export interface PublicEnvironmentPresentationDto {
   whatsappNumero: string | null;
   whatsappMensagem: string;
   cpfTeste: string | null;
-  pwaAcessoTeste: PublicPwaTestAccessDto | null;
+  exibirAcessoPwaTeste: boolean;
+  pwaCpf: string | null;
+  pwaDataNascimento: string | null;
   whatsappComercial: string | null;
 }
 
@@ -116,6 +116,26 @@ export const environmentHubUpdateSchema = z.object({
       .optional()
   ),
   exibirAcessoPwaTeste: z.boolean().default(false),
+  pwaCpfTeste: optionalTrimmedString(32),
+  pwaDataNascimentoTeste: z.preprocess(
+    (val) => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      if (typeof val === "string") {
+        const trimmed = val.trim();
+        return trimmed === "" ? null : trimmed;
+      }
+      return val;
+    },
+    z
+      .string()
+      .max(20, "Data de nascimento inválida.")
+      .refine((val) => isValidBirthDateBR(val), {
+        message: "Informe a data de nascimento no formato DD/MM/AAAA (ex.: 15/03/1985).",
+      })
+      .nullable()
+      .optional()
+  ),
   pwaTesteLabel: optionalTrimmedString(80),
   pwaTesteValor: optionalTrimmedString(160),
 });
@@ -193,6 +213,62 @@ export function formatTestCpfDisplay(
     return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
   }
   return trimmed;
+}
+
+/**
+ * Máscara em tempo real para input de data de nascimento no padrão DD/MM/AAAA.
+ */
+export function formatBirthDateInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+/**
+ * Normaliza data de nascimento para exibição em formato DD/MM/AAAA.
+ */
+export function formatBirthDateDisplay(
+  raw: string | null | undefined
+): string | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 8) {
+    return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+  }
+  return trimmed;
+}
+
+export function isValidBirthDateBR(raw: string | null | undefined): boolean {
+  const normalized = formatBirthDateDisplay(raw);
+  if (!normalized) return false;
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(normalized);
+  if (!match) return false;
+  const day = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const year = Number.parseInt(match[3], 10);
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+/**
+ * Resolve o CPF efetivo de acesso ao PWA do Paciente:
+ * usa `pwaCpfTeste` quando preenchido, ou herda automaticamente o `cpfTeste` do ambiente.
+ */
+export function resolveEffectivePwaCpf(
+  pwaCpfTeste: string | null | undefined,
+  cpfTeste: string | null | undefined
+): string | null {
+  const candidate = pwaCpfTeste?.trim() || cpfTeste?.trim() || null;
+  return formatTestCpfDisplay(candidate);
 }
 
 export function normalizeGlobalPresentationDefaults(

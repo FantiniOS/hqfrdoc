@@ -206,9 +206,19 @@ export function PresentationTelaoClient({
     }
   }
 
-  const { nome, logoUrl, corPrimaria, cpfTeste } = presentation;
+  const {
+    nome,
+    logoUrl,
+    corPrimaria,
+    cpfTeste,
+    exibirAcessoPwaTeste,
+    pwaCpf,
+    pwaDataNascimento,
+  } = presentation;
   const showEnvLogo = Boolean(logoUrl) && !envLogoFailed;
   const accentGlow = hexToRgba(corPrimaria, 0.22);
+  const showPwaAccessOnTelao =
+    exibirAcessoPwaTeste && Boolean(pwaCpf || pwaDataNascimento);
 
   return (
     <div className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#040A16] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-100">
@@ -334,18 +344,49 @@ export function PresentationTelaoClient({
                 </div>
               </li>
 
-              <li className="flex items-start gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/65 px-5 py-4 backdrop-blur-sm">
+              <li
+                className={`flex items-start gap-4 rounded-2xl border px-5 py-4 backdrop-blur-sm ${
+                  showPwaAccessOnTelao
+                    ? "border-sky-500/35 bg-gradient-to-r from-[#0B1E3D]/85 to-slate-900/75"
+                    : "border-slate-800/90 bg-slate-900/65"
+                }`}
+              >
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-cyan-500 font-mono-num text-base font-bold text-white shadow-md">
                   3
                 </span>
-                <div className="min-w-0 pt-0.5">
+                <div className="min-w-0 flex-1 pt-0.5">
                   <p className="text-base font-semibold text-white sm:text-lg xl:text-xl">
                     Abra o PWA do Paciente direto no seu celular
                   </p>
-                  <p className="mt-0.5 text-sm text-slate-400 sm:text-base">
-                    Conheça o aplicativo web do paciente sem precisar baixar da
-                    loja.
-                  </p>
+                  {showPwaAccessOnTelao ? (
+                    <div className="mt-2.5 flex flex-wrap items-stretch gap-2.5 sm:gap-3">
+                      {pwaCpf && (
+                        <div className="flex flex-col justify-center rounded-xl border border-cyan-400/45 bg-[#050C1B] px-4 py-2 shadow-inner">
+                          <span className="text-[10px] font-semibold tracking-wider text-cyan-300/90 uppercase">
+                            CPF
+                          </span>
+                          <span className="mt-0.5 font-mono-num text-xl font-bold tracking-wider text-cyan-200 sm:text-2xl xl:text-3xl">
+                            {pwaCpf}
+                          </span>
+                        </div>
+                      )}
+                      {pwaDataNascimento && (
+                        <div className="flex flex-col justify-center rounded-xl border border-sky-400/45 bg-[#050C1B] px-4 py-2 shadow-inner">
+                          <span className="text-[10px] font-semibold tracking-wider text-sky-300/90 uppercase">
+                            Data de nascimento
+                          </span>
+                          <span className="mt-0.5 font-mono-num text-xl font-bold tracking-wider text-sky-200 sm:text-2xl xl:text-3xl">
+                            {pwaDataNascimento}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mt-0.5 text-sm text-slate-400 sm:text-base">
+                      Conheça o aplicativo web do paciente sem precisar baixar
+                      da loja.
+                    </p>
+                  )}
                 </div>
               </li>
             </ol>

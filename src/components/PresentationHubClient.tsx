@@ -69,11 +69,15 @@ export function PresentationHubClient({
     whatsappNumero,
     whatsappMensagem,
     cpfTeste,
-    pwaAcessoTeste,
+    exibirAcessoPwaTeste,
+    pwaCpf,
+    pwaDataNascimento,
     whatsappComercial,
   } = presentation;
 
   const showEnvLogo = Boolean(logoUrl) && !envLogoFailed;
+  const showPwaTestCredentials =
+    exibirAcessoPwaTeste && Boolean(pwaCpf || pwaDataNascimento);
   const whatsappUrl = buildEnvironmentWhatsAppUrl(
     whatsappNumero,
     whatsappMensagem
@@ -282,47 +286,91 @@ export function PresentationHubClient({
               <ArrowUpRight className="h-4 w-4 shrink-0" />
             </a>
 
-            {pwaAcessoTeste && (
-              <div className="mt-4 rounded-2xl border border-slate-800 bg-[#050C1B]/80 p-3.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200/90">
-                  <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span>Acesso fictício de degustação do PWA</span>
+            {showPwaTestCredentials && (
+              <div className="mt-4 space-y-2.5 rounded-2xl border border-slate-800 bg-[#050C1B]/85 p-3.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium text-sky-200">
+                  <KeyRound className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                  <span>Dados de acesso fictícios para teste</span>
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/80 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-medium tracking-wide text-slate-400 uppercase">
-                      {pwaAcessoTeste.label}
-                    </p>
-                    <p className="mt-0.5 truncate font-mono text-sm font-semibold text-slate-100">
-                      {pwaAcessoTeste.valor}
-                    </p>
-                  </div>
+                <div className="space-y-2">
+                  {pwaCpf && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/80 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">
+                          CPF
+                        </p>
+                        <p className="mt-0.5 truncate font-mono-num text-sm font-bold tracking-wide text-slate-100">
+                          {pwaCpf}
+                        </p>
+                      </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleCopy("pwa_acesso", pwaAcessoTeste.valor)
-                    }
-                    className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition ${
-                      copiedKey === "pwa_acesso"
-                        ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
-                        : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                    }`}
-                  >
-                    {copiedKey === "pwa_acesso" ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" />
-                        <span>Copiado</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Copiar</span>
-                      </>
-                    )}
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy("pwa_cpf", pwaCpf)}
+                        className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition active:scale-[0.98] ${
+                          copiedKey === "pwa_cpf"
+                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
+                            : "border-cyan-400/30 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25"
+                        }`}
+                      >
+                        {copiedKey === "pwa_cpf" ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Copiado!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {pwaDataNascimento && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/80 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
+                          Data de nascimento
+                        </p>
+                        <p className="mt-0.5 truncate font-mono-num text-sm font-bold tracking-wide text-slate-100">
+                          {pwaDataNascimento}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopy("pwa_nascimento", pwaDataNascimento)
+                        }
+                        className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition active:scale-[0.98] ${
+                          copiedKey === "pwa_nascimento"
+                            ? "border-emerald-400/40 bg-emerald-500/20 text-emerald-200"
+                            : "border-sky-400/30 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25"
+                        }`}
+                      >
+                        {copiedKey === "pwa_nascimento" ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Copiado!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
+
+                <p className="border-t border-slate-800/80 pt-2 text-[11px] leading-relaxed text-slate-400">
+                  Use estes dados fictícios para entrar no aplicativo do
+                  paciente.
+                </p>
               </div>
             )}
           </article>

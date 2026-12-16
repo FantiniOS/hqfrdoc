@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import QRCode from "qrcode";
 import { listPlatformTenants, type PlatformTenant } from "@/lib/platform-api";
 import {
+  formatBirthDateDisplay,
   formatTestCpfDisplay,
   getConfiguredPublicAppOrigin,
   getDefaultEnvironmentPwaUrl,
@@ -9,6 +10,7 @@ import {
   normalizeAppOrigin,
   normalizeGlobalPresentationDefaults,
   resolveEffectiveEnvironmentWhatsApp,
+  resolveEffectivePwaCpf,
   sanitizePresentationUrl,
   sanitizePublicLogoUrl,
   sanitizePublicPrimaryColor,
@@ -76,8 +78,8 @@ export async function getPublicEnvironmentPresentationBySlug(
         cpfTeste: true,
         pwaUrlOverride: true,
         exibirAcessoPwaTeste: true,
-        pwaTesteLabel: true,
-        pwaTesteValor: true,
+        pwaCpfTeste: true,
+        pwaDataNascimentoTeste: true,
       },
     }),
     prisma.hqSettings.findUnique({
@@ -118,16 +120,19 @@ export async function getPublicEnvironmentPresentationBySlug(
 
   const resolvedCpfTeste = formatTestCpfDisplay(hubRecord?.cpfTeste);
 
-  const hasPwaTestAccess =
-    Boolean(hubRecord?.exibirAcessoPwaTeste) &&
-    Boolean(hubRecord?.pwaTesteValor?.trim());
+  // Blindagem LGPD: quando exibirAcessoPwaTeste for false, forçar pwaCpf e pwaDataNascimento para null
+  const exibirAcessoPwaTeste = Boolean(hubRecord?.exibirAcessoPwaTeste);
+  const pwaCpfEfetivo = resolveEffectivePwaCpf(
+    hubRecord?.pwaCpfTeste,
+    hubRecord?.cpfTeste
+  );
+  const pwaDataNascimentoEfetiva = formatBirthDateDisplay(
+    hubRecord?.pwaDataNascimentoTeste
+  );
 
-  const pwaAcessoTeste = hasPwaTestAccess
-    ? {
-        label:
-          hubRecord?.pwaTesteLabel?.trim() || "Acesso de degustação do PWA",
-        valor: hubRecord!.pwaTesteValor!.trim(),
-      }
+  const pwaCpf = exibirAcessoPwaTeste ? pwaCpfEfetivo : null;
+  const pwaDataNascimento = exibirAcessoPwaTeste
+    ? pwaDataNascimentoEfetiva
     : null;
 
   return {
@@ -141,7 +146,9 @@ export async function getPublicEnvironmentPresentationBySlug(
       whatsappNumero: resolvedWhatsappNumero,
       whatsappMensagem: resolvedWhatsappMensagem,
       cpfTeste: resolvedCpfTeste,
-      pwaAcessoTeste,
+      exibirAcessoPwaTeste,
+      pwaCpf,
+      pwaDataNascimento,
       whatsappComercial: globalDefaults.whatsapp_comercial || null,
     },
   };
