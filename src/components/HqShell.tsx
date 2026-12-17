@@ -13,6 +13,7 @@ import {
   LogOut,
   Percent,
   Receipt,
+  Server,
   Settings,
   Users,
 } from "lucide-react";
@@ -25,6 +26,7 @@ const ADMIN_NAV_ITEMS = [
   { href: "/financeiro", label: "Financeiro", icon: Receipt },
   { href: "/investidores", label: "Investidores", icon: Landmark },
   { href: "/parceiros", label: "Usuários / Parceiros", icon: Users },
+  { href: "/infraestrutura", label: "Infraestrutura", icon: Server },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
 

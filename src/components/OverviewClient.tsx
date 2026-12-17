@@ -11,6 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { MonthSelector } from "@/components/MonthSelector";
+import { OverviewServerHealthStrip } from "@/components/OverviewServerHealthStrip";
 import {
   RevenueProfitChart,
   type ChartPoint,
@@ -397,6 +398,9 @@ export function OverviewClient() {
           </div>
         </div>
       </section>
+
+      {/* Faixa Discreta de Saúde do Servidor (carregamento assíncrono não bloqueante) */}
+      <OverviewServerHealthStrip />
 
       {data && data.upgradeAlerts.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-xs">

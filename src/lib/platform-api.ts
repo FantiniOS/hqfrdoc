@@ -13,11 +13,16 @@ import {
   normalizeMaxActiveDoctorsValue,
   normalizeOfficialPlatformPlan,
 } from "@/lib/platform-plans";
+import {
+  normalizeServerHealthPayload,
+  type ServerHealthResponse,
+} from "@/lib/server-health";
 
 export const PLATFORM_TIMEOUT_PROVISION_MS = 30_000;
 export const PLATFORM_TIMEOUT_DELETE_MS = 30_000;
 export const PLATFORM_TIMEOUT_BACKUP_MS = 120_000;
 export const PLATFORM_TIMEOUT_DEFAULT_MS = 10_000;
+export const PLATFORM_TIMEOUT_HEALTH_MS = 5_000;
 
 export type PlatformTenantStatus = "ativo" | "suspenso";
 
@@ -726,6 +731,247 @@ export async function downloadPlatformTenantBackup(
     contentDisposition,
     contentLength,
   };
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (err instanceof Error) {
+    if (err.name === "TimeoutError" || err.name === "AbortError") {
+      return true;
+    }
+  }
+  const parts: string[] = [];
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    if (typeof current === "object") {
+      const o = current as { code?: unknown; name?: unknown; message?: unknown; cause?: unknown };
+      if (typeof o.code === "string") parts.push(o.code);
+      if (typeof o.name === "string") parts.push(o.name);
+      if (typeof o.message === "string") parts.push(o.message);
+      current = o.cause;
+    } else {
+      break;
+    }
+  }
+  const sig = parts.join(" ").toUpperCase();
+  return (
+    sig.includes("TIMEOUT") ||
+    sig.includes("ETIMEDOUT") ||
+    sig.includes("ABORTERROR")
+  );
+}
+
+/**
+ * Consulta `GET /api/internal/server-health` na VM Locaweb com timeout de 5s
+ * (`AbortSignal.timeout(5000)`), reutilizando a mesma URL base e os mesmos
+ * headers internos do HQ. Nunca lança exceção em caso de queda, timeout ou 5xx:
+ * devolve payload estruturado `{ reachable: false, status: "offline", ... }`.
+ */
+export async function fetchPlatformServerHealth(): Promise<ServerHealthResponse> {
+  const startedAt = performance.now();
+  const elapsedMs = () => Math.max(0, Math.round(performance.now() - startedAt));
+
+  let baseUrl: string;
+  let secret: string;
+  try {
+    const cfg = getPlatformConfig();
+    baseUrl = cfg.baseUrl;
+    secret = cfg.secret;
+  } catch (err: unknown) {
+    const message =
+      err instanceof PlatformApiError
+        ? err.message
+        : "Integração com a plataforma não configurada no servidor do HQ.";
+    return {
+      reachable: false,
+      status: "offline",
+      roundTripMs: elapsedMs(),
+      error: message,
+      code: "PLATFORM_NOT_CONFIGURED",
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  const initialUrl = `${baseUrl}/api/internal/server-health`;
+  const requestHeaders: Record<string, string> = {
+    Authorization: `Bearer ${secret}`,
+    "X-Internal-Secret": secret,
+    Accept: "application/json",
+  };
+  const timeoutSignal = AbortSignal.timeout(PLATFORM_TIMEOUT_HEALTH_MS);
+
+  let response: Response;
+  try {
+    response = await fetch(initialUrl, {
+      method: "GET",
+      headers: requestHeaders,
+      cache: "no-store",
+      redirect: "manual",
+      signal: timeoutSignal,
+    });
+
+    if (
+      response.status === 301 ||
+      response.status === 302 ||
+      response.status === 307 ||
+      response.status === 308
+    ) {
+      const upgradedUrl = resolveSameHostHttpsUpgrade(
+        initialUrl,
+        response.headers.get("location")
+      );
+      if (upgradedUrl) {
+        response = await fetch(upgradedUrl, {
+          method: "GET",
+          headers: requestHeaders,
+          cache: "no-store",
+          redirect: "manual",
+          signal: timeoutSignal,
+        });
+      }
+    }
+  } catch (err: unknown) {
+    const roundTripMs = elapsedMs();
+    const checkedAt = new Date().toISOString();
+
+    if (isTimeoutError(err)) {
+      return {
+        reachable: false,
+        status: "offline",
+        roundTripMs,
+        error: "Tempo limite excedido (5s) ao consultar o servidor da VM Locaweb.",
+        code: "PLATFORM_TIMEOUT",
+        checkedAt,
+      };
+    }
+
+    if (isConnectionError(err)) {
+      return {
+        reachable: false,
+        status: "offline",
+        roundTripMs,
+        error: "Não foi possível conectar ao servidor da VM Locaweb.",
+        code: "PLATFORM_OFFLINE",
+        checkedAt,
+      };
+    }
+
+    return {
+      reachable: false,
+      status: "offline",
+      roundTripMs,
+      error: "Falha de comunicação ao consultar a saúde do servidor na VM Locaweb.",
+      code: "PLATFORM_UNREACHABLE",
+      checkedAt,
+    };
+  }
+
+  const status = response.status;
+
+  if (status >= 300 && status < 400) {
+    return {
+      reachable: false,
+      status: "offline",
+      roundTripMs: elapsedMs(),
+      error: `A VPS retornou redirecionamento HTTP ${status}. Configure FRDOC_PLATFORM_API_URL com a URL HTTPS final.`,
+      code: "PLATFORM_REDIRECT",
+      upstreamStatus: status,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  let data: unknown = null;
+  try {
+    const rawText = await response.text();
+    data = rawText.trim() ? JSON.parse(rawText) : null;
+  } catch {
+    data = null;
+  }
+
+  const roundTripMs = elapsedMs();
+  const checkedAt = new Date().toISOString();
+
+  if (!response.ok) {
+    const upstreamMsg = safeUpstreamMessage(data, "");
+    if (status === 401 || status === 403) {
+      return {
+        reachable: false,
+        status: "offline",
+        roundTripMs,
+        error: upstreamMsg
+          ? `HTTP ${status} da VPS: ${upstreamMsg}`
+          : `Falha de autenticação interna com a VPS (HTTP ${status}). Verifique FRDOC_PLATFORM_INTERNAL_SECRET.`,
+        code: "PLATFORM_AUTH_FAILED",
+        upstreamStatus: status,
+        checkedAt,
+      };
+    }
+    if (status === 404) {
+      return {
+        reachable: false,
+        status: "offline",
+        roundTripMs,
+        error:
+          "Endpoint /api/internal/server-health não encontrado na plataforma (HTTP 404). Verifique se a atualização já foi publicada na VM.",
+        code: "PLATFORM_ENDPOINT_NOT_FOUND",
+        upstreamStatus: status,
+        checkedAt,
+      };
+    }
+    if (status >= 500) {
+      return {
+        reachable: false,
+        status: "offline",
+        roundTripMs,
+        error: upstreamMsg
+          ? `Erro HTTP ${status} na VM Locaweb: ${upstreamMsg}`
+          : `A VM Locaweb respondeu com erro interno HTTP ${status}.`,
+        code: "PLATFORM_UPSTREAM_5XX",
+        upstreamStatus: status,
+        checkedAt,
+      };
+    }
+    return {
+      reachable: false,
+      status: "offline",
+      roundTripMs,
+      error: upstreamMsg
+        ? `HTTP ${status} da VPS: ${upstreamMsg}`
+        : `A VPS recusou a leitura de saúde (HTTP ${status}).`,
+      code: "PLATFORM_ERROR",
+      upstreamStatus: status,
+      checkedAt,
+    };
+  }
+
+  if (!data || typeof data !== "object") {
+    return {
+      reachable: false,
+      status: "offline",
+      roundTripMs,
+      error: `A VPS retornou HTTP ${status} com resposta não-JSON. Verifique FRDOC_PLATFORM_API_URL.`,
+      code: "PLATFORM_INVALID_RESPONSE",
+      upstreamStatus: status,
+      checkedAt,
+    };
+  }
+
+  if ((data as { sucesso?: unknown }).sucesso === false) {
+    const msg = safeUpstreamMessage(
+      data,
+      "A plataforma retornou erro ao coletar métricas de saúde."
+    );
+    return {
+      reachable: false,
+      status: "offline",
+      roundTripMs,
+      error: msg,
+      code: safeUpstreamCode(data, "PLATFORM_REJECTED"),
+      upstreamStatus: status,
+      checkedAt,
+    };
+  }
+
+  return normalizeServerHealthPayload(data, { roundTripMs, checkedAt });
 }
 
 /** Converte qualquer erro em resposta HTTP limpa (sem vazar detalhes internos). */
